@@ -1,8 +1,9 @@
-# GA, binary BA, and IGA for gene-expression biclustering
+# GA, BA, IGA, IBA, and hybrid biclustering
 
-Simple GA, binary Bat Algorithm (BA), and Improved Genetic Algorithm (IGA) search
-for one coherent gene/condition submatrix. They share encoding, fitness, saved
-results, plots, and an offline report. IBA and the hybrid are planned.
+Simple GA, binary Bat Algorithm (BA), Improved Genetic Algorithm (IGA), and
+Improved Bat Algorithm (IBA) search for one coherent gene/condition submatrix.
+They share encoding, fitness, saved results, plots, and an offline report.
+The hybrid alternates IBA and IGA on one population under one evaluation budget.
 
 ## Structure
 
@@ -12,7 +13,7 @@ GA_BA/
 │   ├── __main__.py      # python -m iga_iba entry point
 │   ├── cli.py           # Run/visualize commands and exit codes
 │   ├── config.py        # TOML loading and parameter validation
-│   ├── algorithms/      # GA, binary BA, IGA, and future optimizer interfaces
+│   ├── algorithms/      # GA, binary BA, IGA, IBA, and hybrid phases
 │   ├── data.py          # CSV validation and seeded synthetic example
 │   ├── encoding.py      # Gene/condition masks and minimum-size repair
 │   ├── objectives.py    # Pearson coherence, dispersion, size penalties
@@ -25,8 +26,8 @@ GA_BA/
 │   └── types.py         # Common inputs, scores, history, results
 ├── tests/               # Tests named for the modules/workflows they exercise
 ├── docs/                # Report outline, literature, implementation plan
-├── configs/             # GA/BA and GA/IGA comparison configurations
-├── scripts/             # IGA diagnosis and tuning experiments
+├── configs/             # Matched algorithm comparison configurations
+├── scripts/             # IGA diagnosis and shared IGA/IBA tuning experiments
 ├── data/                # Local input datasets
 ├── results/             # Generated artifacts (ignored by Git)
 ├── config.toml          # Runnable five-seed synthetic baseline
@@ -98,6 +99,47 @@ Compare GA and adaptive IGA on the same five seeds and 10,000-evaluation cap:
 .\.venv\Scripts\python.exe -m iga_iba run --config configs/ga_iga_comparison.toml --output results/ga_iga_demo
 Start-Process results/ga_iga_demo/report.html
 ```
+
+Compare BA and IBA with the same evaluation budget:
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/ba_iba_comparison.toml --output results/ba_iba_demo
+Start-Process results/ba_iba_demo/report.html
+```
+
+Compare standalone IGA, standalone IBA, and the paper-guided hybrid:
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/hybrid_comparison.toml --output results/hybrid_comparison
+Start-Process results/hybrid_comparison/report.html
+```
+
+The hybrid follows [Wu et al. (2025), Fig. 8](https://www.nature.com/articles/s41598-025-18326-x):
+Logistic initialization → IBA → IGA, repeatedly on the same population. Its defaults
+use the printed arctangent inertia equation, V-shaped transfer, best-guided flip
+mutation, inverse-cost roulette fitness, two-point crossover, zero-floor adaptive
+rates, and swap/insertion mutation. All evaluated proposals, including duplicates,
+spend the shared budget. History records each phase and its cumulative evaluations.
+
+`[hybrid]` can select uniform initialization, disable either phase, choose ordinary
+bit flips for controlled comparisons, or use the standalone linear fitness mapping.
+Both `[iga]` and `[iba]` remain required and validated. `max_generations` limits outer
+cycles; the shared evaluation cap stops immediately during either phase.
+
+The paper leaves coefficients, mutation scheduling, and bat-state handoff incomplete.
+The [implementation record](docs/hybrid_implementation_progress.md) maps the code to
+its equations and lists every project choice. The paper configuration retains
+velocity, loudness, and pulse rate by bat index across genetic replacement
+(`state_policy = "retain_slots"`). Scores always come from the new chromosome.
+The alternative `retain_survivors_reset_new` copies survivor state by provenance and
+resets each evaluated child. With zero elites, that alternative erases cross-cycle
+inertia. Both policies retain an independent best-evaluated archive.
+
+The supplied standalone methods keep their established fitness and bit-flip semantics;
+the hybrid adds the paper-specific operators. Those comparisons measure the complete
+methods. The uniform/Logistic hybrid ablation holds operators fixed to measure
+initialization separately. The generated [demo report](results/hybrid_paper_demo/report.html)
+and [validation tables](results/hybrid_paper_validation/summary.csv) use synthetic data.
 
 Regenerate figures and the report from saved data without running an optimizer:
 
@@ -183,6 +225,31 @@ bat 0 temporarily guides proposals until a feasible archive exists. Exhausting t
 search without a feasible candidate records a failed run. This is a documented
 project adaptation of binary BA; parameter choices are baseline defaults. Source
 boundaries and equations are in the [BA plan](docs/ba_implementation_plan.md#1-baseline-definition-and-source-boundaries).
+
+IBA (`binary_v_atan_iba_v1`) shares BA's search loop and adds two configurable
+operators. The `arctan_decay` schedule decreases inertia from `inertia_max = 0.9`
+to `inertia_min = 0.4` over the sweeps reachable within the evaluation budget,
+including a partial final sweep. Extra mutation independently flips each bit
+of the selected global or local proposal before repair, at probability `1/D`
+with `mutation_probability = "auto"`. The final proposal gets one objective
+evaluation. Set `inertia_schedule = "fixed"` to use weight 1, and set
+`mutation_probability = 0.0` to disable extra mutation. With both changes off,
+IBA reproduces BA's numerical results for the same data and seed.
+The normalized inertia schedule is a project choice documented in the
+[IBA plan](docs/iba_implementation_plan.md). Per-seed comparisons and the separate
+operator experiments are recorded in the [IBA execution ledger](docs/iba_implementation_progress.md).
+
+Run the selected IBA parameters with a fresh output directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/iba_tuned.toml --output results/iba_tuned_run
+```
+
+The selected config compares BA and IBA at population 72. The tuning study used
+BA and original IBA at population 50 as references. The
+[IBA tuning report](results/iba_tuning/tuning_report.md) records the full parameter
+search, held-out comparison, and exact selected values. Reproduce the search with
+`python scripts/tune_iba.py --output results/iba_tuning/study_rerun`.
 
 The shared minimizing objective is:
 

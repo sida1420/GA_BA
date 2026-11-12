@@ -54,7 +54,14 @@ IGA_RATE_DEFAULTS = {
 _CONFIG_KEYS["iga"] = _CONFIG_KEYS["ga"] | _IGA_OPTIONS
 _IBA_OPTIONS = {"inertia_schedule", "inertia_min", "inertia_max", "mutation_probability"}
 _CONFIG_KEYS["iba"] = _CONFIG_KEYS["ba"] | _IBA_OPTIONS
-_ALGORITHMS = ("ga", "ba", "iga", "iba")
+_HYBRID_CONTROLS = {"schedule", "initialization", "state_policy", "iba_enabled", "iga_enabled"}
+HYBRID_OPERATOR_DEFAULTS = {
+    "genetic_mutation": "swap_insertion",
+    "fitness_mapping": "inverse_cost",
+    "bat_mutation": "best_guided_flip",
+}
+_CONFIG_KEYS["hybrid"] = _HYBRID_CONTROLS
+_ALGORITHMS = ("ga", "ba", "iga", "iba", "hybrid")
 
 
 def _integer(value: object, minimum: int = 0) -> bool:
@@ -200,7 +207,7 @@ def validate_iba_settings(
     )
     settings = validate_ba_settings({key: config[key] for key in bat_keys}, shape)
     schedule = config["inertia_schedule"]
-    if schedule not in ("fixed", "arctan_decay"):
+    if schedule not in ("fixed", "arctan_decay", "paper_arctan"):
         raise ValueError("Unsupported IBA inertia schedule")
     lower, upper = validate_inertia_bounds(config["inertia_min"], config["inertia_max"])
     settings.update(
@@ -239,6 +246,48 @@ def validate_iga_settings(
     return settings
 
 
+def validate_hybrid_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    _validate_keys(
+        config,
+        _COMMON_KEYS | _HYBRID_CONTROLS | {"iga", "iba"},
+        optional=HYBRID_OPERATOR_DEFAULTS,
+        error="Hybrid settings have missing or unknown keys",
+    )
+    common = validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape)
+    settings = {
+        **common,
+        **{k: config[k] for k in _HYBRID_CONTROLS},
+        **{k: config.get(k, v) for k, v in HYBRID_OPERATOR_DEFAULTS.items()},
+    }
+    if settings["schedule"] != "iba_then_iga" or settings["state_policy"] not in (
+        "retain_survivors_reset_new",
+        "retain_slots",
+    ):
+        raise ValueError("Unsupported hybrid schedule or state policy")
+    if settings["initialization"] not in ("uniform", "logistic"):
+        raise ValueError("Unsupported hybrid initialization")
+    for key in ("iba_enabled", "iga_enabled"):
+        if type(settings[key]) is not bool:
+            raise ValueError(f"Hybrid {key} must be Boolean")
+    if not (settings["iba_enabled"] or settings["iga_enabled"]):
+        raise ValueError("At least one hybrid phase must be enabled")
+    choices = {
+        "genetic_mutation": ("bit_flip", "swap", "insertion", "swap_insertion"),
+        "fitness_mapping": ("linear", "inverse_cost"),
+        "bat_mutation": ("bit_flip", "best_guided_flip"),
+    }
+    for key, values in choices.items():
+        if settings[key] not in values:
+            raise ValueError(f"Unsupported hybrid {key}")
+    for name, validator in (("iga", validate_iga_settings), ("iba", validate_iba_settings)):
+        settings[name] = validator(config[name], shape)
+        if any(settings[name][k] != v for k, v in common.items()):
+            raise ValueError("Hybrid phases must share common search and objective settings")
+    return settings
+
+
 def resolved_settings(
     config: dict, shape: tuple[int, int] | None = None, *, algorithm: str = "ga"
 ) -> dict:
@@ -248,6 +297,18 @@ def resolved_settings(
     settings = {key: search[key] for key in _CONFIG_KEYS["search"] - {"encoding"}}
     settings.update({key: objective[key] for key in ("m1", "m2", "variance_epsilon")})
     section = config[algorithm]
+    if algorithm == "hybrid":
+        if "iga" not in config or "iba" not in config:
+            raise ValueError("Hybrid requires both iga and iba settings sections")
+        return validate_hybrid_settings(
+            {
+                **settings,
+                **section,
+                "iga": resolved_settings(config, shape, algorithm="iga"),
+                "iba": resolved_settings(config, shape, algorithm="iba"),
+            },
+            shape,
+        )
     if algorithm == "ba":
         settings.update(section)
         return validate_ba_settings(settings, shape)
@@ -278,7 +339,9 @@ def load_config(path: Path) -> dict[str, object]:
         _validate_keys(
             values,
             _CONFIG_KEYS[section],
-            optional=IGA_RATE_DEFAULTS if section == "iga" else (),
+            optional=IGA_RATE_DEFAULTS
+            if section == "iga"
+            else (HYBRID_OPERATOR_DEFAULTS if section == "hybrid" else ()),
             error=f"Missing/unknown keys in [{section}]",
         )
     expected = (
@@ -303,7 +366,9 @@ def load_config(path: Path) -> dict[str, object]:
         or any(not isinstance(name, str) or name not in _ALGORITHMS for name in algorithms)
         or len(set(algorithms)) != len(algorithms)
     ):
-        raise ValueError("Algorithms must be a nonempty unique list drawn from ga/ba/iga/iba")
+        raise ValueError(
+            "Algorithms must be a nonempty unique list drawn from ga/ba/iga/iba/hybrid"
+        )
     if any(name not in cfg for name in algorithms):
         raise ValueError("Missing settings section for an enabled algorithm")
     seeds = cfg["experiment"]["seeds"]

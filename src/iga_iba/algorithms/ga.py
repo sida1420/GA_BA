@@ -1,21 +1,17 @@
 """Simple GA: tournaments, one-point crossover, bit flips and one elite."""
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
-from time import perf_counter
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
 from iga_iba.config import validate_ga_settings, validate_probability
 from iga_iba.data import validate_expression
-from iga_iba.encoding import decode, repair
-from iga_iba.objectives import objective_settings, score_bicluster
-from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult, ProgressRecord
+from iga_iba.types import ExpressionData, OptimizationResult
 
-from .base import Optimizer, summarize_scores
+from .base import Mask, Optimizer, Population, SearchContext, seeded_rng
 
-Mask = NDArray[np.bool_]
 Mating = Callable[[], tuple[tuple[Mask, Mask], tuple[float, float]]]
 PrepareMating = Callable[[Sequence[Mask], Sequence[float | None], np.random.Generator], Mating]
 
@@ -85,86 +81,59 @@ def _run_genetic_search(
     variant: str | None = None,
 ) -> OptimizationResult:
     """Run the counted genetic search with the caller's mating policy."""
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError("Seed must be a nonnegative integer")
-    rng = np.random.default_rng(seed)
-    started = perf_counter()
-    n_genes, n_conditions = data.values.shape
-    population_size, evaluation_budget = cfg["population_size"], cfg["max_evaluations"]
-    elite_count = cfg["elite_count"]
-    chromosome_length = n_genes + n_conditions
-    dimensions = {"n_genes": n_genes, "n_conditions": n_conditions}
-    minima = {"min_rows": cfg["min_rows"], "min_columns": cfg["min_columns"]}
-    weights = {key: cfg[key] for key in ("m1", "m2", "variance_epsilon")}
-    evaluations = 0
-    champion: NDArray[np.bool_] | None = None
-    champion_score: ObjectiveScore | None = None
-    history: list[ProgressRecord] = []
-
-    def evaluate(mask: NDArray[np.bool_]) -> tuple[NDArray[np.bool_], ObjectiveScore]:
-        nonlocal evaluations, champion, champion_score
-        candidate = repair(mask, **dimensions, **minima, rng=rng)
-        score = score_bicluster(data, decode(candidate, **dimensions), **weights)
-        evaluations += 1
-        if score.valid and (champion_score is None or score.cost < champion_score.cost):
-            champion, champion_score = candidate.copy(), score
-        return candidate, score
-
-    def checkpoint(scores: list[ObjectiveScore]) -> None:
-        history.append(
-            ProgressRecord(
-                evaluations, perf_counter() - started, summarize_scores(scores, champion_score)
-            )
-        )
-
-    population: list[NDArray[np.bool_]] = []
-    scores: list[ObjectiveScore] = []
-    for _ in range(population_size):
-        candidate, score = evaluate(rng.random(chromosome_length) < 0.5)
-        population.append(candidate)
-        scores.append(score)
-    checkpoint(scores)
+    context = SearchContext(data, cfg, seeded_rng(seed))
+    population = context.initialize()
+    context.checkpoint(population)
     for _ in range(cfg["max_generations"]):
-        if evaluations >= evaluation_budget:
+        if not context.remaining:
             break
-        costs = [s.cost for s in scores]
-        order = sorted(
-            range(population_size), key=lambda i: (np.inf if costs[i] is None else costs[i], i)
-        )
-        elites = order[:elite_count]
-        offspring = [population[index].copy() for index in elites]
-        new_scores = [scores[index] for index in elites]
-        mate = prepare_mating(population, costs, rng)
-        while len(offspring) < population_size and evaluations < evaluation_budget:
-            children, rates = mate()
-            for child, rate in zip(children, rates, strict=True):
-                if len(offspring) == population_size or evaluations == evaluation_budget:
-                    break
-                child = bit_flip_mutation(child, rng, probability=rate)
-                child, score = evaluate(child)
-                offspring.append(child)
-                new_scores.append(score)
-        for index in order[: population_size - len(offspring)]:
-            offspring.append(population[index].copy())
-            new_scores.append(scores[index])
-        population, scores = offspring, new_scores
-        checkpoint(scores)
-    if champion is None:
-        raise ValueError("no valid bicluster found within the evaluation budget")
-    return OptimizationResult(
-        [decode(champion, **dimensions)],
-        history,
-        {
-            "algorithm": algorithm,
-            **({"variant": variant} if variant is not None else {}),
-            "seed": seed,
-            "objective": objective_settings(cfg),
-            "settings": cfg,
-            "best_score": asdict(champion_score),
-            "evaluations": evaluations,
-            "elapsed_seconds": perf_counter() - started,
-            "stop_reason": "max_evaluations"
-            if evaluations >= evaluation_budget
-            else "max_generations",
-        },
-    )
+        population = genetic_step(
+            population, context, elite_count=cfg["elite_count"], prepare_mating=prepare_mating
+        ).population
+        context.checkpoint(population)
+    return context.result(seed=seed, algorithm=algorithm, variant=variant)
+
+
+@dataclass
+class GeneticStepResult:
+    population: Population
+    source_indices: tuple[int | None, ...]
+
+
+def genetic_step(
+    population: Population,
+    context: SearchContext,
+    *,
+    elite_count: int,
+    prepare_mating: PrepareMating,
+    mutate_child: Callable[[Mask, np.random.Generator, float], Mask] | None = None,
+) -> GeneticStepResult:
+    """One generation, with saved-score survivors and provenance for state handoff."""
+    masks, scores, rng = population.masks, population.scores, context.rng
+    size = len(masks)
+    costs = [s.cost for s in scores]
+    order = sorted(range(size), key=lambda i: (np.inf if costs[i] is None else costs[i], i))
+    elites = order[:elite_count]
+    offspring = [masks[i].copy() for i in elites]
+    new_scores = [scores[i] for i in elites]
+    sources: list[int | None] = list(elites)
+    mate = prepare_mating(masks, costs, rng)
+    while len(offspring) < size and context.remaining:
+        children, rates = mate()
+        for child, rate in zip(children, rates, strict=True):
+            if len(offspring) == size or not context.remaining:
+                break
+            child = (
+                bit_flip_mutation(child, rng, probability=rate)
+                if mutate_child is None
+                else mutate_child(child, rng, rate)
+            )
+            child, score = context.evaluate(child)
+            offspring.append(child)
+            new_scores.append(score)
+            sources.append(None)
+    for index in order[: size - len(offspring)]:
+        offspring.append(masks[index].copy())
+        new_scores.append(scores[index])
+        sources.append(index)
+    return GeneticStepResult(Population(offspring, new_scores), tuple(sources))

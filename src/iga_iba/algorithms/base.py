@@ -1,11 +1,117 @@
 """Common optimizer contract for baseline and proposed methods."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from time import perf_counter
 
 import numpy as np
+from numpy.typing import NDArray
 
-from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult
+from iga_iba.encoding import decode, repair
+from iga_iba.objectives import objective_settings, score_bicluster
+from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult, ProgressRecord
+
+Mask = NDArray[np.bool_]
+
+
+@dataclass
+class Population:
+    masks: list[Mask]
+    scores: list[ObjectiveScore]
+
+
+class SearchContext:
+    """One counted evaluator, local random stream, and copied best archive per run."""
+
+    def __init__(self, data: ExpressionData, cfg: Mapping[str, object], rng: np.random.Generator):
+        self.data, self.cfg, self.rng = data, dict(cfg), rng
+        self.started = perf_counter()
+        self.dimensions = dict(zip(("n_genes", "n_conditions"), data.values.shape, strict=True))
+        self.evaluations = 0
+        self.best_mask: Mask | None = None
+        self.best_score: ObjectiveScore | None = None
+        self.history: list[ProgressRecord] = []
+
+    @property
+    def remaining(self) -> int:
+        return self.cfg["max_evaluations"] - self.evaluations
+
+    def evaluate(self, mask: Mask) -> tuple[Mask, ObjectiveScore]:
+        if self.remaining <= 0:
+            raise ValueError("Evaluation budget exhausted")
+        candidate = repair(
+            mask,
+            **self.dimensions,
+            min_rows=self.cfg["min_rows"],
+            min_columns=self.cfg["min_columns"],
+            rng=self.rng,
+        )
+        score = score_bicluster(
+            self.data,
+            decode(candidate, **self.dimensions),
+            **{key: self.cfg[key] for key in ("m1", "m2", "variance_epsilon")},
+        )
+        self.evaluations += 1
+        if score.valid and (self.best_score is None or score.cost < self.best_score.cost):
+            self.best_mask, self.best_score = candidate.copy(), score
+        return candidate, score
+
+    def initialize(self, masks: Iterable[Mask] | None = None) -> Population:
+        # Draw, repair, and score each row before drawing the next (seeded parity).
+        if masks is None:
+            masks = (
+                self.rng.random(sum(self.data.values.shape)) < 0.5
+                for _ in range(self.cfg["population_size"])
+            )
+        population = Population([], [])
+        for mask in masks:
+            candidate, score = self.evaluate(mask)
+            population.masks.append(candidate)
+            population.scores.append(score)
+        if len(population.masks) != self.cfg["population_size"]:
+            raise ValueError("Initialization must produce population_size masks")
+        return population
+
+    def checkpoint(
+        self, population: Population, *, phase: int | None = None, cycle: int | None = None
+    ) -> None:
+        summary = summarize_scores(population.scores, self.best_score)
+        if phase is not None:
+            summary["phase"] = float(phase)
+        if cycle is not None:
+            summary["cycle"] = float(cycle)
+        self.history.append(
+            ProgressRecord(self.evaluations, perf_counter() - self.started, summary)
+        )
+
+    def result(
+        self, *, seed: int, algorithm: str, variant: str | None = None, **metadata: object
+    ) -> OptimizationResult:
+        if self.best_mask is None:
+            raise ValueError("no valid bicluster found within the evaluation budget")
+        return OptimizationResult(
+            [decode(self.best_mask, **self.dimensions)],
+            self.history,
+            {
+                "algorithm": algorithm,
+                **({"variant": variant} if variant is not None else {}),
+                "seed": seed,
+                "objective": objective_settings(self.cfg),
+                "settings": self.cfg,
+                "best_score": asdict(self.best_score),
+                "evaluations": self.evaluations,
+                "elapsed_seconds": perf_counter() - self.started,
+                "stop_reason": "max_evaluations" if not self.remaining else "max_generations",
+                **metadata,
+            },
+        )
+
+
+def seeded_rng(seed: int) -> np.random.Generator:
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("Seed must be a nonnegative integer")
+    return np.random.default_rng(seed)
 
 
 def summarize_scores(

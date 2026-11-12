@@ -2,19 +2,16 @@
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
-from time import perf_counter
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
 from iga_iba.config import validate_ba_settings, validate_nonnegative_number, validate_probability
 from iga_iba.data import validate_expression
-from iga_iba.encoding import decode, repair
-from iga_iba.objectives import objective_settings, score_bicluster
-from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult, ProgressRecord
+from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult
 
-from .base import Optimizer, summarize_scores
+from .base import Optimizer, Population, SearchContext, seeded_rng
 
 
 def _validate_mask(mask: NDArray[np.bool_]) -> None:
@@ -124,99 +121,85 @@ def _run_bat_search(
 ) -> OptimizationResult:
     """Run the counted bat search with optional IBA operators."""
 
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        raise ValueError("Seed must be a nonnegative integer")
-    rng = np.random.default_rng(seed)
-    started = perf_counter()
-    n_genes, n_conditions = data.values.shape
-    population_size, evaluation_budget = cfg["population_size"], cfg["max_evaluations"]
-    chromosome_length = n_genes + n_conditions
-    dimensions = {"n_genes": n_genes, "n_conditions": n_conditions}
-    minima = {"min_rows": cfg["min_rows"], "min_columns": cfg["min_columns"]}
-    weights = {key: cfg[key] for key in ("m1", "m2", "variance_epsilon")}
-    evaluations = 0
-    champion: NDArray[np.bool_] | None = None
-    champion_score: ObjectiveScore | None = None
-    history: list[ProgressRecord] = []
-
-    def evaluate(mask: NDArray[np.bool_]) -> tuple[NDArray[np.bool_], ObjectiveScore]:
-        nonlocal evaluations, champion, champion_score
-        candidate = repair(mask, **dimensions, **minima, rng=rng)
-        score = score_bicluster(data, decode(candidate, **dimensions), **weights)
-        evaluations += 1
-        if score.valid and (champion_score is None or score.cost < champion_score.cost):
-            champion, champion_score = candidate.copy(), score
-        return candidate, score
-
-    def checkpoint(scores: list[ObjectiveScore]) -> None:
-        history.append(
-            ProgressRecord(
-                evaluations, perf_counter() - started, summarize_scores(scores, champion_score)
-            )
-        )
-
-    positions: list[NDArray[np.bool_]] = []
-    scores: list[ObjectiveScore] = []
-    for _ in range(population_size):
-        mask, score = evaluate(rng.random(chromosome_length) < 0.5)
-        positions.append(mask)
-        scores.append(score)
-    velocities = np.zeros((population_size, chromosome_length), dtype=np.float64)
-    loudness = np.full(population_size, cfg["loudness_initial"], dtype=np.float64)
-    pulse_rates = np.zeros(population_size, dtype=np.float64)
-    checkpoint(scores)
-    remaining = evaluation_budget - population_size
-    total_sweeps = min(cfg["max_generations"], (remaining + population_size - 1) // population_size)
+    context = SearchContext(data, cfg, seeded_rng(seed))
+    population = context.initialize()
+    size = cfg["population_size"]
+    state = make_bat_state(size, sum(data.values.shape), loudness_initial=cfg["loudness_initial"])
+    context.checkpoint(population)
+    total_sweeps = min(cfg["max_generations"], (context.remaining + size - 1) // size)
     for generation in range(1, total_sweeps + 1):
-        weight = 1.0 if inertia_for_sweep is None else inertia_for_sweep(generation, total_sweeps)
-        mean_loudness = float(loudness.mean())
-        for index in range(population_size):
-            if evaluations >= evaluation_budget:
-                break
-            guidance = (champion if champion is not None else positions[0]).copy()
-            frequency = (
-                cfg["frequency_min"] + (cfg["frequency_max"] - cfg["frequency_min"]) * rng.random()
-            )
-            candidate, velocities[index] = propose_global(
-                positions[index],
-                velocities[index] if weight == 1.0 else weight * velocities[index],
-                guidance,
-                rng,
-                frequency=frequency,
-                velocity_limit=cfg["velocity_limit"],
-            )
-            if rng.random() > pulse_rates[index]:
-                candidate = propose_local(guidance, rng, mean_loudness=mean_loudness)
-            if mutate_proposal is not None:
-                candidate = mutate_proposal(candidate, rng)
-            candidate, score = evaluate(candidate)
-            draw = rng.random()
-            if accept_candidate(scores[index], score, loudness=float(loudness[index]), draw=draw):
-                positions[index], scores[index] = candidate.copy(), score
-                loudness[index], pulse_rates[index] = update_acoustics(
-                    float(loudness[index]),
-                    alpha=cfg["alpha"],
-                    pulse_rate_max=cfg["pulse_rate_max"],
-                    gamma=cfg["gamma"],
-                    generation=generation,
-                )
-        checkpoint(scores)
-    if champion is None:
-        raise ValueError("no valid bicluster found within the evaluation budget")
-    return OptimizationResult(
-        [decode(champion, **dimensions)],
-        history,
-        {
-            "algorithm": algorithm,
-            "variant": variant,
-            "seed": seed,
-            "objective": objective_settings(cfg),
-            "settings": cfg,
-            "best_score": asdict(champion_score),
-            "evaluations": evaluations,
-            "elapsed_seconds": perf_counter() - started,
-            "stop_reason": "max_evaluations"
-            if evaluations >= evaluation_budget
-            else "max_generations",
-        },
+        bat_step(
+            population,
+            state,
+            context,
+            cfg=cfg,
+            sweep=generation,
+            total_sweeps=total_sweeps,
+            inertia_for_sweep=inertia_for_sweep,
+            mutate_proposal=mutate_proposal,
+        )
+        context.checkpoint(population)
+    return context.result(seed=seed, algorithm=algorithm, variant=variant)
+
+
+@dataclass
+class BatState:
+    velocities: NDArray[np.float64]
+    loudness: NDArray[np.float64]
+    pulse_rates: NDArray[np.float64]
+
+
+def make_bat_state(size: int, length: int, *, loudness_initial: float) -> BatState:
+    return BatState(
+        np.zeros((size, length), dtype=np.float64),
+        np.full(size, loudness_initial, dtype=np.float64),
+        np.zeros(size, dtype=np.float64),
     )
+
+
+def bat_step(
+    population: Population,
+    state: BatState,
+    context: SearchContext,
+    *,
+    cfg: Mapping[str, object],
+    sweep: int,
+    total_sweeps: int,
+    inertia_for_sweep: Callable[[int, int], float] | None = None,
+    mutate_proposal: Callable[[NDArray[np.bool_], np.random.Generator], NDArray[np.bool_]]
+    | None = None,
+) -> None:
+    """One sequential bat sweep, retaining velocities even when proposals are rejected."""
+    positions, scores, rng = population.masks, population.scores, context.rng
+    weight = 1.0 if inertia_for_sweep is None else inertia_for_sweep(sweep, total_sweeps)
+    mean_loudness = float(state.loudness.mean())
+    for index in range(len(positions)):
+        if not context.remaining:
+            break
+        guidance = (context.best_mask if context.best_mask is not None else positions[0]).copy()
+        frequency = (
+            cfg["frequency_min"] + (cfg["frequency_max"] - cfg["frequency_min"]) * rng.random()
+        )
+        candidate, state.velocities[index] = propose_global(
+            positions[index],
+            state.velocities[index] if weight == 1.0 else weight * state.velocities[index],
+            guidance,
+            rng,
+            frequency=frequency,
+            velocity_limit=cfg["velocity_limit"],
+        )
+        if rng.random() > state.pulse_rates[index]:
+            candidate = propose_local(guidance, rng, mean_loudness=mean_loudness)
+        if mutate_proposal is not None:
+            candidate = mutate_proposal(candidate, rng)
+        candidate, score = context.evaluate(candidate)
+        draw = rng.random()
+        if accept_candidate(scores[index], score, loudness=float(state.loudness[index]), draw=draw):
+            positions[index], scores[index] = candidate.copy(), score
+            state.loudness[index], state.pulse_rates[index] = update_acoustics(
+                float(state.loudness[index]),
+                alpha=cfg["alpha"],
+                pulse_rate_max=cfg["pulse_rate_max"],
+                gamma=cfg["gamma"],
+                generation=sweep,
+            )

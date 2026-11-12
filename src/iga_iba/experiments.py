@@ -17,9 +17,10 @@ import numpy as np
 
 from .algorithms.ba import BA
 from .algorithms.ga import GA
+from .algorithms.hybrid import HybridIGAIBA
 from .algorithms.iba import IBA
 from .algorithms.iga import IGA
-from .config import IGA_RATE_DEFAULTS, load_config, resolved_settings
+from .config import HYBRID_OPERATOR_DEFAULTS, IGA_RATE_DEFAULTS, load_config, resolved_settings
 from .data import load_expression, make_synthetic
 from .metrics import result_metrics
 from .objectives import objective_settings
@@ -46,7 +47,7 @@ __all__ = [
     "write_result",
 ]
 
-_OPTIMIZERS = {"ga": GA, "ba": BA, "iga": IGA, "iba": IBA}
+_OPTIMIZERS = {"ga": GA, "ba": BA, "iga": IGA, "iba": IBA, "hybrid": HybridIGAIBA}
 
 
 def run_experiment(config_path: Path, *, output_dir: Path | None = None) -> Path:
@@ -74,6 +75,8 @@ def run_experiment(config_path: Path, *, output_dir: Path | None = None) -> Path
         cfg[name].update({key: optimizer_settings[key] for key in rate_keys})
     for key in ("m1", "m2", "variance_epsilon"):
         cfg["objective"][key] = settings[key]
+    if "hybrid" in cfg:
+        cfg["hybrid"] = {**HYBRID_OPERATOR_DEFAULTS, **cfg["hybrid"]}
     output = Path(output_dir or cfg["experiment"]["output_dir"]).resolve()
     output.mkdir(parents=True, exist_ok=False)
     cfg["experiment"]["output_dir"] = str(output)

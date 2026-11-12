@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from iga_iba.algorithms import ga, iga
+from iga_iba.algorithms import base, ga, iga
 from iga_iba.config import validate_iga_settings
 from iga_iba.data import make_synthetic
 from iga_iba.types import ExpressionData
@@ -178,7 +178,7 @@ def test_iga_elite_count_changes_offspring_budget(iga_config, elites, expected):
 def test_iga_scores_only_initial_masks_and_admitted_children(iga_config, monkeypatch):
     data, _ = make_synthetic(seed=42)
     calls = {"score": 0, "mutate": 0}
-    score, mutate = ga.score_bicluster, ga.bit_flip_mutation
+    score, mutate = base.score_bicluster, ga.bit_flip_mutation
 
     def count_score(*args, **kwargs):
         calls["score"] += 1
@@ -188,7 +188,7 @@ def test_iga_scores_only_initial_masks_and_admitted_children(iga_config, monkeyp
         calls["mutate"] += 1
         return mutate(*args, **kwargs)
 
-    monkeypatch.setattr(ga, "score_bicluster", count_score)
+    monkeypatch.setattr(base, "score_bicluster", count_score)
     monkeypatch.setattr(ga, "bit_flip_mutation", count_mutation)
     result = iga.IGA({**iga_config, "max_evaluations": 12}).optimize(data, seed=0)
     assert [p.evaluations for p in result.history] == [6, 11, 12]

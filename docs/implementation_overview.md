@@ -263,10 +263,14 @@ Proposed state contains masks `(P,D)`, raw costs `(P,)`, objective components,
 velocities `(P,D)`, loudness/pulse arrays, RNG state, evaluation counters, and a copied
 best solution. Keep bat state aligned when selection reorders individuals.
 
-**Open:** R3 does not fully specify how GA offspring inherit BA velocity and acoustic
-state. A proposed policy is to preserve state for unchanged survivors and initialize
-new offspring state from declared settings. This policy needs its own configuration
-and must not let a new chromosome inherit an unrelated bat's stale cost or velocity.
+**Implemented project choices:** R3 does not fully specify how GA offspring inherit
+BA velocity and acoustic state. The primary `retain_slots` policy keeps velocity,
+loudness and pulse rate by bat index across genetic replacement. The optional
+`retain_survivors_reset_new` policy preserves survivor state by source index and
+resets every evaluated child, including equal masks. With zero elites the latter
+resets all velocities between cycles. The
+[execution record](hybrid_implementation_progress.md) documents the paper-aligned
+operators, coefficients, and limitations.
 
 Preserve best-so-far independently of population replacement. Enforce the objective
 budget inside each phase, including initialization, restarts, and offspring scoring;

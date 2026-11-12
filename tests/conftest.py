@@ -232,3 +232,33 @@ def shared_results(expression_data, ga_config):
     third = deepcopy(first)
     third.metadata.update(algorithm="ba", run_id="ba_seed_0")
     return [first, second, third]
+
+
+@pytest.fixture
+def hybrid_file(ba_iba_config):
+    text = ba_iba_config.read_text(encoding="utf-8").replace(
+        'algorithms = ["ba", "iba"]', 'algorithms = ["iga", "iba", "hybrid"]'
+    )
+    text += """
+[iga]
+selection = "roulette"
+tournament_size = 3
+crossover = "two_point"
+crossover_probability = 0.8
+mutation = "bit_flip"
+mutation_probability = "auto"
+elite_count = 0
+adaptive_crossover = true
+adaptive_mutation = true
+crossover_floor_ratio = 0.0
+mutation_floor_ratio = 0.0
+
+[hybrid]
+schedule = "iba_then_iga"
+initialization = "logistic"
+state_policy = "retain_survivors_reset_new"
+iba_enabled = true
+iga_enabled = true
+"""
+    ba_iba_config.write_text(text, encoding="utf-8")
+    return ba_iba_config

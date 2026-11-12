@@ -16,13 +16,14 @@ so the documented run command and relative paths remain straightforward.
 | `data.py` | Validate gene-by-condition input, load CSV, generate the seeded synthetic example. |
 | `encoding.py` | Encode/decode row and condition masks; repair minimum cardinalities. |
 | `objectives.py` | Objective metadata and component-wise Pearson/dispersion/size cost. |
-| `algorithms/base.py` | Shared optimizer interface and population/best-archive score summaries. |
-| `algorithms/ga.py` | Baseline GA operators and the counted search loop shared with IGA. |
-| `algorithms/ba.py` | Binary transfer, sparse local proposals, acceptance, acoustic updates, counted search and best archive. |
+| `algorithms/base.py` | Optimizer contract, Population, counted SearchContext evaluator and copied best archive. |
+| `algorithms/ga.py` | Baseline operators, one-generation genetic_step with survivor provenance, and standalone loop. |
+| `algorithms/ba.py` | Binary transfer, local proposals, acceptance, acoustic updates, BatState, and shared bat_step. |
 | `algorithms/iga.py` | Fitness utilities, adaptive rates, roulette selection, and two-point crossover. |
-| `algorithms/iba.py`, `hybrid.py` | Reserved optimizer skeletons. |
+| `algorithms/iba.py` | Bounded arctangent or printed paper inertia and reusable mutation/inertia callbacks. |
+| `algorithms/hybrid.py` | Shared-population IBA→IGA orchestration, Logistic masks, paper mutation and bat-state reconciliation. |
 | `metrics.py` | Cell-Jaccard and eligibility-aware evaluation results. |
-| `experiments.py` | Dispatch configured GA, BA, and IGA runs across seeds, collect provenance and summaries, persist through `results.py`. |
+| `experiments.py` | Dispatch configured GA, BA, IGA, IBA, and hybrid runs across seeds, collect provenance and summaries, persist through `results.py`. |
 | `results.py` | Strict JSON, schema validation, dataset fingerprints, reading/writing experiment artifacts. |
 | `plots.py` | Shared heatmaps, convergence, quality, and resource figures. |
 | `report.py` | Embed shared figures, selected-ID tables, metrics, and provenance in offline HTML. |
@@ -32,6 +33,11 @@ Only algorithms need a subpackage at the present size. Keep related domain funct
 in these focused modules rather than introducing a folder for every short file or
 an unrelated catch-all utilities module.
 
+The experiment scripts in `scripts/` include IGA and IBA parameter searches.
+`tuning.py` provides their shared staged evaluation, ranking, and CSV writing.
+It saves the training-selected configuration before running held-out cases and
+flushes each completed trial row so it survives a later trial failure.
+
 ## Execution flow
 
 ```text
@@ -39,7 +45,7 @@ python -m iga_iba
     __main__.py -> cli.main
         run:
             config.load_config -> experiments.run_experiment
-                data -> GA.optimize / BA.optimize / IGA.optimize -> encoding + objectives
+                data -> configured optimizer -> encoding + objectives
                 metrics -> results.write_result + manifest/summary
             report.render_report
         visualize:
@@ -51,7 +57,7 @@ report.render_report
     HTML -> embedded figures + selected IDs + metrics + provenance
 ```
 
-`config.toml` keeps the original GA-only defaults. The GA/BA and GA/IGA configs
+`config.toml` keeps the original GA-only defaults. The GA/BA, GA/IGA, and BA/IBA configs
 under `configs/` compare methods with the same seeds and evaluation cap. The runner loads data
 once and resolves one settings dictionary per enabled algorithm. Each run owns a
 local RNG and has an algorithm/seed identity such as `iga_seed_0`. Optimizer
@@ -62,7 +68,10 @@ crossover, and the two mutation rates. The shared loop owns mutation, repair,
 scoring, the evaluation budget, and history. IGA's adaptive utilities use saved
 parent costs, so fitness-dependent rates do not add hidden objective calls.
 
-BA keeps accepted positions/scores separate from its best-evaluated archive.
+BA and IBA share a counted search loop. IBA supplies inertia and mutation callbacks.
+Inertia scales the previous velocity once per sweep. Mutation acts on the selected
+global or local proposal before repair and its single objective evaluation.
+Both methods keep accepted positions/scores separate from the best-evaluated archive.
 History's best fields describe that archive; mean cost and valid count describe
 the current accepted population. This preserves a feasible result even when the
 loudness gate rejects it. See the [BA plan](ba_implementation_plan.md) for exact rules.
@@ -120,3 +129,28 @@ The active source map is this document; the original implementation plan/progres
 files describe the earlier GA implementation and are retained as historical records.
 See `implementation_overview.md` for research limitations and `outline.md` for the
 assignment report outline.
+
+## Hybrid flow
+
+`SearchContext` owns one RNG, repaired-mask evaluator, evaluation counter, copied
+best archive, and history per run. GA, IGA, BA, and IBA now use this same evaluator.
+`genetic_step` returns a population plus source indices: retained survivors name
+their original input row; every evaluated child has `None`, including identical
+copies. `bat_step` updates the supplied population and its own `BatState` in place.
+
+Hybrid passes the post-IBA population directly into IGA. `retain_slots` (the paper
+configuration) keeps bat velocity/acoustics by index across genetic replacement.
+`retain_survivors_reset_new` preserves survivor state by source index and gives new
+offspring zero velocity, initial loudness, and zero pulse rate. The archive is independent of both population replacements and
+acceptance. Initialization is phase 0, IBA phase 1, and IGA phase 2; each checkpoint
+also records the one-based outer cycle (zero at initialization).
+
+Resolved hybrid settings contain common search/objective values and fully resolved
+`iga`/`iba` dictionaries. Phase settings must match all common values. Conditional
+schema-v1 validation checks phase order, cycle numbers, per-phase evaluation increments,
+allocation totals, and initialization provenance without importing optimizers.
+
+The hybrid configuration names the paper-specific operator choices. Standalone
+IGA/IBA defaults and seeded numerical trajectories remain unchanged. `paper_arctan`
+uses configured max_generations as its Eq. (2) denominator; normalized `arctan_decay`
+uses the number of reachable bat sweeps, including IGA's budget share in the hybrid.

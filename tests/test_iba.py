@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from iga_iba.algorithms import ba, iba
+from iga_iba.algorithms import ba, base, iba
 from iga_iba.data import make_synthetic
 from iga_iba.types import ExpressionData
 
@@ -124,7 +124,7 @@ def test_iba_mutates_selected_global_or_local_proposal_before_repair(
     local = np.array([0, 0, 0, 0, 1, 1], dtype=bool)
     global_mask = np.array([0, 0, 1, 1, 0, 0], dtype=bool)
     raw_masks, scores = [], []
-    repair, score = ba.repair, ba.score_bicluster
+    repair, score = base.repair, base.score_bicluster
 
     def capture_repair(mask, **kwargs):
         raw_masks.append(mask.copy())
@@ -134,8 +134,8 @@ def test_iba_mutates_selected_global_or_local_proposal_before_repair(
         scores.append(candidate)
         return score(data, candidate, **kwargs)
 
-    monkeypatch.setattr(ba, "repair", capture_repair)
-    monkeypatch.setattr(ba, "score_bicluster", capture_score)
+    monkeypatch.setattr(base, "repair", capture_repair)
+    monkeypatch.setattr(base, "score_bicluster", capture_score)
     monkeypatch.setattr(ba, "propose_global", lambda mask, v, *a, **kw: (global_mask.copy(), v))
     monkeypatch.setattr(ba, "propose_local", lambda *a, **kw: local.copy())
     monkeypatch.setattr(ba, "accept_candidate", lambda *a, **kw: True)

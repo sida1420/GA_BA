@@ -27,19 +27,39 @@ def inertia_weight(
     return upper - (upper - lower) * (math.atan(4 * progress) / math.atan(4))
 
 
+def paper_inertia_weight(
+    sweep: int, total_sweeps: int, *, inertia_max: float, inertia_min: float
+) -> float:
+    """Printed Eq. (2), without normalizing arctan; bounds name parameters only."""
+    if type(sweep) is not int or type(total_sweeps) is not int or not 1 <= sweep <= total_sweeps:
+        raise ValueError("IBA sweep must be between one and the total number of sweeps")
+    lower, upper = validate_inertia_bounds(inertia_min, inertia_max)
+    return upper - (upper - lower) * math.atan(4 * (sweep / total_sweeps))
+
+
+def _operator_callbacks(cfg):
+    schedule = None
+    if cfg["inertia_schedule"] != "fixed":
+        formula = (
+            paper_inertia_weight if cfg["inertia_schedule"] == "paper_arctan" else inertia_weight
+        )
+        schedule = partial(formula, inertia_min=cfg["inertia_min"], inertia_max=cfg["inertia_max"])
+        if cfg["inertia_schedule"] == "paper_arctan":
+            # gen_max is the configured iteration limit, independent of an evaluation cap.
+            bound = schedule
+            schedule = lambda sweep, total: bound(sweep, cfg["max_generations"])
+    probability = cfg["mutation_probability"]
+    mutation = partial(bit_flip_mutation, probability=probability) if probability > 0 else None
+    return schedule, mutation
+
+
 class IBA(Optimizer):
     """Binary BA with independently configurable inertia and mutation."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
         validate_expression(data)
         cfg = validate_iba_settings(self.config, data.values.shape)
-        schedule = None
-        if cfg["inertia_schedule"] == "arctan_decay":
-            schedule = partial(
-                inertia_weight, inertia_min=cfg["inertia_min"], inertia_max=cfg["inertia_max"]
-            )
-        probability = cfg["mutation_probability"]
-        mutation = partial(bit_flip_mutation, probability=probability) if probability > 0 else None
+        schedule, mutation = _operator_callbacks(cfg)
         return _run_bat_search(
             data,
             seed=seed,

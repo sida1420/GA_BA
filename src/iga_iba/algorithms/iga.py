@@ -16,12 +16,20 @@ from .ga import Mask, Mating, _run_genetic_search, one_point_crossover, tourname
 
 def population_utilities(
     costs: Sequence[float | None],
+    *,
+    mapping: str = "linear",
 ) -> tuple[tuple[float | None, ...], float | None]:
     """Normalize valid costs to higher-is-better utilities, leaving invalid costs absent."""
     valid = [cost for cost in costs if cost is not None]
     if not valid:
         return (None,) * len(costs), None
     best, worst = min(valid), max(valid)
+    if mapping == "inverse_cost":
+        # Eq. (6), C=0, divided by f_max. Scale cancels in Eqs. (10)–(11).
+        utilities = tuple((1 + best) / (1 + cost) if cost is not None else None for cost in costs)
+        return utilities, fmean(u for u in utilities if u is not None)
+    if mapping != "linear":
+        raise ValueError("Unsupported fitness mapping")
     if worst == best:
         return tuple(1.0 if cost is not None else None for cost in costs), 1.0
     spread = worst - best
@@ -44,11 +52,13 @@ def adaptive_rate(
     return floor + (at_mean - floor) * fraction
 
 
-def roulette_select(utilities: Sequence[float | None], rng: np.random.Generator) -> int:
+def roulette_select(
+    utilities: Sequence[float | None], rng: np.random.Generator, *, offset: float = 1.0
+) -> int:
     """Sample by utility, using a uniform fallback when there are no valid costs."""
     if not len(utilities):
         raise ValueError("Roulette selection requires a nonempty population")
-    weights = np.array([0.0 if utility is None else 1.0 + utility for utility in utilities])
+    weights = np.array([0.0 if utility is None else offset + utility for utility in utilities])
     total = weights.sum()
     return int(rng.choice(len(utilities), p=weights / total if total else None))
 
@@ -81,6 +91,8 @@ def _prepare_mating(
     population: Sequence[Mask],
     costs: Sequence[float | None],
     rng: np.random.Generator,
+    *,
+    fitness_mapping: str = "linear",
 ) -> Mating:
     adaptive_crossover = cfg["adaptive_crossover"]
     adaptive_mutation = cfg["adaptive_mutation"]
@@ -88,7 +100,7 @@ def _prepare_mating(
     crossover = two_point_crossover if cfg["crossover"] == "two_point" else one_point_crossover
     cross_base, mutation_base = cfg["crossover_probability"], cfg["mutation_probability"]
     utilities, mean = (
-        population_utilities(costs)
+        population_utilities(costs, mapping=fitness_mapping)
         if adaptive_crossover or adaptive_mutation or roulette
         else ((), None)
     )
@@ -113,7 +125,11 @@ def _prepare_mating(
 
     def select_parent() -> int:
         if roulette:
-            return roulette_select(utilities, rng)
+            return (
+                roulette_select(utilities, rng)
+                if fitness_mapping == "linear"
+                else roulette_select(utilities, rng, offset=0.0)
+            )
         return tournament_select(costs, rng, size=cfg["tournament_size"])
 
     def mate() -> tuple[tuple[Mask, Mask], tuple[float, float]]:

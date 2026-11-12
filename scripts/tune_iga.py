@@ -1,19 +1,19 @@
 """Tune IGA by objective cost on paired synthetic cases, then evaluate held-out cases."""
 
 import argparse
-import csv
-import json
-import os
 import random
-from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 from pathlib import Path
-from statistics import mean
 
 from iga_iba.algorithms import GA, IGA
 from iga_iba.config import load_config, resolved_settings
 from iga_iba.data import make_synthetic
 from iga_iba.metrics import cell_jaccard
+
+if __package__:
+    from .tuning import run_study
+else:
+    from tuning import run_study
 
 ROOT = Path(__file__).resolve().parents[1]
 TRAIN = tuple(product((42, 123), (0, 2)))
@@ -123,38 +123,6 @@ def run(job):
     }
 
 
-def evaluate(pool, candidates, names, cases, budget, path):
-    jobs = [(name, candidates[name], *case, budget) for name, case in product(names, cases)]
-    rows = []
-    for i, row in enumerate(pool.map(run, jobs), start=1):
-        rows.append(row)
-        if i % len(cases) == 0:
-            group = rows[-len(cases) :]
-            print(
-                f"{budget:5} {i:3}/{len(jobs)} {row['configuration']:>22} "
-                f"mean cost {mean(record['final_cost'] for record in group):.6f}",
-                flush=True,
-            )
-    with path.open("x", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=rows[0])
-        writer.writeheader()
-        writer.writerows(rows)
-    return rows
-
-
-def rank(rows):
-    costs = {}
-    for row in rows:
-        costs.setdefault(row["configuration"], []).append(row["final_cost"])
-    return sorted(costs, key=lambda name: (mean(costs[name]), name))
-
-
-def write_json(path, payload):
-    with path.open("x", encoding="utf-8") as file:
-        json.dump(payload, file, indent=2)
-        file.write("\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", default=6, type=int)
@@ -163,30 +131,19 @@ def main():
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
-    args.output.mkdir(exist_ok=False, parents=True)
-    for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[key] = "1"
     candidates = refined_configurations() if args.refine else configurations()
     train, validation = (REFINE_TRAIN, REFINE_VALIDATION) if args.refine else (TRAIN, VALIDATION)
     stages = [(3000, 3), (10000, 1)] if args.refine else [(2000, 8), (5000, 3), (10000, 1)]
-    write_json(args.output / "configurations.json", candidates)
-    references = ["ga", "current_iga"]
-    names = list(candidates)
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        for budget, keep in stages:
-            rows = evaluate(
-                pool, candidates, names, train, budget, args.output / f"train_{budget}.csv"
-            )
-            finalists = [name for name in rank(rows) if name not in references][:keep]
-            names = references + finalists
-            print(f"Training at {budget} selected {finalists}", flush=True)
-        winner = finalists[0]
-        # Write the selected configuration before the held-out cases run.
-        write_json(
-            args.output / "selected.json",
-            {"configuration": winner, "overrides": candidates[winner]},
-        )
-        evaluate(pool, candidates, names, validation, 10000, args.output / "holdout.csv")
+    run_study(
+        candidates=candidates,
+        references=["ga", "current_iga"],
+        train=train,
+        validation=validation,
+        stages=stages,
+        run_trial=run,
+        output=args.output,
+        workers=args.workers,
+    )
 
 
 if __name__ == "__main__":

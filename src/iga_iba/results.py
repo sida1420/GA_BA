@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .config import validate_hybrid_settings
 from .data import validate_expression
 from .encoding import encode
 from .objectives import objective_settings, score_bicluster
@@ -199,8 +200,68 @@ def validate_result(result: OptimizationResult) -> None:
             or not np.isclose(previous_best, best.cost, rtol=1e-10, atol=1e-12)
         ):
             raise ValueError("Final history and result disagree")
+        if meta.get("variant") == "alternating_iba_iga_v1":
+            _validate_hybrid_history(result, shape)
     except (TypeError, KeyError, AttributeError, OverflowError) as error:
         raise ValueError("Malformed result record") from error
+
+
+def _validate_hybrid_history(result: OptimizationResult, shape: tuple[int, int]) -> None:
+    """Validate phase allocation against actual counted checkpoints, without running search."""
+    meta = result.metadata
+    cfg = validate_hybrid_settings(meta["settings"], shape)
+    size, cap = cfg["population_size"], cfg["max_evaluations"]
+    first = result.history[0]
+    if (
+        meta["algorithm"] != "hybrid"
+        or first.evaluations != size
+        or first.scores.get("phase") != 0
+        or first.scores.get("cycle") != 0
+        or meta.get("phase_codes") != {"0": "initialization", "1": "iba", "2": "iga"}
+    ):
+        raise ValueError("Invalid hybrid phase initialization")
+    allocation = {"initialization": size, "iba": 0, "iga": 0}
+    phase, cycle, previous = (1 if cfg["iba_enabled"] else 2), 1, size
+    for point in result.history[1:]:
+        cost = size if phase == 1 else size - cfg["iga"]["elite_count"]
+        if (
+            cycle > cfg["max_generations"]
+            or point.scores.get("phase") != phase
+            or point.scores.get("cycle") != cycle
+            or point.evaluations - previous != min(cap - previous, cost)
+        ):
+            raise ValueError("Invalid hybrid phase checkpoint")
+        allocation["iba" if phase == 1 else "iga"] += point.evaluations - previous
+        previous = point.evaluations
+        if phase == 1 and cfg["iga_enabled"]:
+            phase = 2
+        else:
+            phase, cycle = (1 if cfg["iba_enabled"] else 2), cycle + 1
+    cycle_cost = (size if cfg["iba_enabled"] else 0) + (
+        size - cfg["iga"]["elite_count"] if cfg["iga_enabled"] else 0
+    )
+    terminal = min(cap, size + cfg["max_generations"] * cycle_cost)
+    stop_reason = "max_evaluations" if terminal == cap else "max_generations"
+    if meta["evaluations"] != terminal or meta["stop_reason"] != stop_reason:
+        raise ValueError("Hybrid terminal evaluations or stop reason disagree with its schedule")
+    reachable = min(cfg["max_generations"], (cap - size + cycle_cost - 1) // cycle_cost)
+    horizon = (
+        (cfg["max_generations"] if cfg["iba"]["inertia_schedule"] == "paper_arctan" else reachable)
+        if cfg["iba_enabled"]
+        else 0
+    )
+    counts = meta.get("phase_evaluations")
+    if (
+        not isinstance(counts, dict)
+        or counts != allocation
+        or not all(_integer(v) for v in counts.values())
+        or sum(allocation.values()) != meta["evaluations"]
+        or meta.get("reachable_cycles") != reachable
+        or meta.get("inertia_horizon") != horizon
+        or not _integer(meta.get("initial_unique_masks"), 1)
+        or meta["initial_unique_masks"] > size
+    ):
+        raise ValueError("Invalid hybrid phase totals or provenance")
 
 
 def write_result(result: OptimizationResult, directory: Path) -> None:
