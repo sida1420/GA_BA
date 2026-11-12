@@ -1,0 +1,54 @@
+[experiment]
+name = "ga_ba_baseline"
+algorithms = ["ga", "ba"]
+seeds = [0, 1, 2, 3, 4]
+output_dir = "../results/ga_ba_baseline"
+
+[data]
+source = "synthetic"
+path = ""
+synthetic_seed = 42
+
+[preprocessing]
+normalization = "none"
+missing_values = "reject"
+
+[search]
+encoding = "gene_condition_mask"
+population_size = 50
+max_generations = 500
+max_evaluations = 10000
+min_rows = 2
+min_columns = 2
+
+[ga]
+selection = "tournament"
+tournament_size = 3
+crossover = "one_point"
+crossover_probability = 0.8
+mutation = "bit_flip"
+mutation_probability = "auto"
+elite_count = 1
+
+[objective]
+name = "pearson_size_v1"
+direction = "minimize"
+m1 = 1.0
+m2 = 10.0
+dispersion = "pairwise_std_ddof0"
+variance_epsilon = 1e-12
+
+[visualization]
+formats = ["png", "svg"]
+dpi = 150
+
+[ba]
+transfer = "v_atan"
+local_search = "best_sparse_flip"
+frequency_min = 0.0
+frequency_max = 2.0
+velocity_limit = 6.0
+loudness_initial = 0.9
+pulse_rate_max = 0.5
+alpha = 0.9
+gamma = 0.9

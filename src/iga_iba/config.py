@@ -1,0 +1,344 @@
+"""Experiment configuration and validated GA, BA, IGA, and IBA search parameters.
+
+This module has no optimizer, persistence, or plotting dependencies.
+"""
+
+import math
+import tomllib
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+_CONFIG_KEYS = {
+    "experiment": {"name", "algorithms", "seeds", "output_dir"},
+    "data": {"source", "path", "synthetic_seed"},
+    "preprocessing": {"normalization", "missing_values"},
+    "search": {
+        "encoding",
+        "population_size",
+        "max_generations",
+        "max_evaluations",
+        "min_rows",
+        "min_columns",
+    },
+    "ga": {
+        "selection",
+        "tournament_size",
+        "crossover",
+        "crossover_probability",
+        "mutation",
+        "mutation_probability",
+        "elite_count",
+    },
+    "ba": {
+        "transfer",
+        "local_search",
+        "frequency_min",
+        "frequency_max",
+        "velocity_limit",
+        "loudness_initial",
+        "pulse_rate_max",
+        "alpha",
+        "gamma",
+    },
+    "objective": {"name", "direction", "m1", "m2", "dispersion", "variance_epsilon"},
+    "visualization": {"formats", "dpi"},
+}
+_IGA_FLAGS = ("adaptive_crossover", "adaptive_mutation")
+_IGA_OPTIONS = {"selection", "crossover", *_IGA_FLAGS}
+IGA_RATE_DEFAULTS = {
+    "crossover_floor_ratio": 0.5,
+    "crossover_at_mean_ratio": 0.875,
+    "mutation_floor_ratio": 0.25,
+    "mutation_at_mean_ratio": 0.75,
+}
+_CONFIG_KEYS["iga"] = _CONFIG_KEYS["ga"] | _IGA_OPTIONS
+_IBA_OPTIONS = {"inertia_schedule", "inertia_min", "inertia_max", "mutation_probability"}
+_CONFIG_KEYS["iba"] = _CONFIG_KEYS["ba"] | _IBA_OPTIONS
+_ALGORITHMS = ("ga", "ba", "iga", "iba")
+
+
+def _integer(value: object, minimum: int = 0) -> bool:
+    return type(value) is int and value >= minimum
+
+
+def validate_nonnegative_number(value: object, *, name: str, positive: bool = False) -> float:
+    """Normalize real settings to finite floats, with contextual validation errors."""
+    bound = "positive" if positive else "nonnegative"
+    message = f"{name} must be a finite {bound} number"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(message)  # noqa: TRY004 - configuration validation boundary
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as error:
+        raise ValueError(message) from error
+    if not math.isfinite(number) or number < 0 or (positive and number == 0):
+        raise ValueError(message)
+    return number
+
+
+def validate_probability(value: float) -> float:
+    probability = validate_nonnegative_number(value, name="Probability")
+    if probability > 1:
+        raise ValueError("Probability must be in [0, 1]")
+    return probability
+
+
+_COMMON_KEYS = {
+    "population_size",
+    "max_generations",
+    "max_evaluations",
+    "min_rows",
+    "min_columns",
+    "m1",
+    "m2",
+    "variance_epsilon",
+}
+_GENETIC_KEYS = {"tournament_size", "elite_count", "crossover_probability", "mutation_probability"}
+_IGA_KEYS = _GENETIC_KEYS | _IGA_OPTIONS
+_BA_KEYS = _CONFIG_KEYS["ba"]
+
+
+def _validate_keys(
+    config: object, required: set[str], *, optional: Iterable[str] = (), error: str
+) -> None:
+    if isinstance(config, Mapping):
+        actual = set(config)
+        if required <= actual and not (actual - required - set(optional)):
+            return
+    raise ValueError(error)
+
+
+def validate_search_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    _validate_keys(config, _COMMON_KEYS, error="Search settings have missing or unknown keys")
+    settings = dict(config)
+    for key in ("population_size", "max_generations", "max_evaluations", "min_rows", "min_columns"):
+        if not _integer(settings[key], 1):
+            raise ValueError(f"{key} must be a positive integer")
+    if settings["population_size"] < 2 or settings["max_evaluations"] < settings["population_size"]:
+        raise ValueError("Invalid population size or evaluation budget")
+    for key in ("m1", "m2", "variance_epsilon"):
+        settings[key] = validate_nonnegative_number(
+            settings[key], name=key, positive=key != "variance_epsilon"
+        )
+    for key, limit in zip(("min_rows", "min_columns"), shape or (math.inf, math.inf)):
+        if not 2 <= settings[key] <= limit:
+            raise ValueError(f"{key} must be between two and the matrix dimension")
+    return settings
+
+
+def validate_ga_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    _validate_keys(
+        config, _COMMON_KEYS | _GENETIC_KEYS, error="GA settings have missing or unknown keys"
+    )
+    settings = _validate_genetic_settings(config, shape)
+    if settings["elite_count"] != 1:
+        raise ValueError("GA requires exactly one elite")
+    return settings
+
+
+def _validate_genetic_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None
+) -> dict[str, object]:
+    settings = dict(config)
+    settings.update(validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape))
+    if (
+        not _integer(settings["tournament_size"], 2)
+        or settings["tournament_size"] > settings["population_size"]
+    ):
+        raise ValueError("Invalid tournament size")
+    if (
+        not _integer(settings["elite_count"])
+        or settings["elite_count"] >= settings["population_size"]
+    ):
+        raise ValueError("Elite count must be an integer from zero to population size minus one")
+    for key in ("crossover_probability", "mutation_probability"):
+        settings[key] = validate_probability(settings[key])
+    return settings
+
+
+def validate_ba_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    _validate_keys(
+        config, _COMMON_KEYS | _BA_KEYS, error="BA settings have missing or unknown keys"
+    )
+    settings = dict(config)
+    settings.update(validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape))
+    if settings["transfer"] != "v_atan" or settings["local_search"] != "best_sparse_flip":
+        raise ValueError("Unsupported BA transfer or local search")
+    for key in _BA_KEYS - {"transfer", "local_search"}:
+        settings[key] = validate_nonnegative_number(settings[key], name=f"BA {key}")
+    if not settings["frequency_min"] < settings["frequency_max"]:
+        raise ValueError("BA frequency_min must be smaller than frequency_max")
+    for key in ("velocity_limit", "gamma"):
+        if settings[key] <= 0:
+            raise ValueError(f"BA {key} must be positive")
+    for key in ("loudness_initial", "pulse_rate_max", "alpha"):
+        if not 0 < settings[key] <= 1:
+            raise ValueError(f"BA {key} must be in (0, 1]")
+    return settings
+
+
+def validate_inertia_bounds(inertia_min: float, inertia_max: float) -> tuple[float, float]:
+    lower = validate_nonnegative_number(inertia_min, name="IBA inertia_min")
+    upper = validate_nonnegative_number(inertia_max, name="IBA inertia_max")
+    if not lower <= upper <= 1:
+        raise ValueError("IBA inertia bounds must satisfy 0 <= inertia_min <= inertia_max <= 1")
+    return lower, upper
+
+
+def validate_iba_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    bat_keys = _COMMON_KEYS | _BA_KEYS
+    _validate_keys(
+        config, bat_keys | _IBA_OPTIONS, error="IBA settings have missing or unknown keys"
+    )
+    settings = validate_ba_settings({key: config[key] for key in bat_keys}, shape)
+    schedule = config["inertia_schedule"]
+    if schedule not in ("fixed", "arctan_decay"):
+        raise ValueError("Unsupported IBA inertia schedule")
+    lower, upper = validate_inertia_bounds(config["inertia_min"], config["inertia_max"])
+    settings.update(
+        inertia_schedule=schedule,
+        inertia_min=lower,
+        inertia_max=upper,
+        mutation_probability=validate_probability(config["mutation_probability"]),
+    )
+    return settings
+
+
+def validate_iga_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict[str, object]:
+    genetic_keys = _COMMON_KEYS | _GENETIC_KEYS
+    _validate_keys(
+        config,
+        _COMMON_KEYS | _IGA_KEYS,
+        optional=IGA_RATE_DEFAULTS,
+        error="IGA settings have missing or unknown keys",
+    )
+    settings = _validate_genetic_settings({key: config[key] for key in genetic_keys}, shape)
+    if config["selection"] not in ("tournament", "roulette"):
+        raise ValueError("Unsupported IGA selection")
+    if config["crossover"] not in ("one_point", "two_point"):
+        raise ValueError("Unsupported IGA crossover")
+    for key in _IGA_FLAGS:
+        if type(config[key]) is not bool:
+            raise ValueError(f"IGA {key} must be Boolean")
+    settings.update({key: config[key] for key in _IGA_OPTIONS})
+    for key, default in IGA_RATE_DEFAULTS.items():
+        settings[key] = validate_probability(config.get(key, default))
+    for operator in ("crossover", "mutation"):
+        if settings[f"{operator}_floor_ratio"] > settings[f"{operator}_at_mean_ratio"]:
+            raise ValueError(f"IGA {operator} floor ratio cannot exceed its at-mean ratio")
+    return settings
+
+
+def resolved_settings(
+    config: dict, shape: tuple[int, int] | None = None, *, algorithm: str = "ga"
+) -> dict:
+    if algorithm not in _ALGORITHMS or algorithm not in config:
+        raise ValueError(f"Missing or unsupported algorithm settings: {algorithm}")
+    search, objective = config["search"], config["objective"]
+    settings = {key: search[key] for key in _CONFIG_KEYS["search"] - {"encoding"}}
+    settings.update({key: objective[key] for key in ("m1", "m2", "variance_epsilon")})
+    section = config[algorithm]
+    if algorithm == "ba":
+        settings.update(section)
+        return validate_ba_settings(settings, shape)
+
+    if algorithm == "iba":
+        settings.update(section)
+    else:
+        keys = _IGA_KEYS if algorithm == "iga" else _GENETIC_KEYS
+        settings.update({key: section[key] for key in keys})
+    if settings["mutation_probability"] == "auto":
+        settings["mutation_probability"] = 1 / sum(shape) if shape is not None else 0.5
+    if algorithm == "iba":
+        return validate_iba_settings(settings, shape)
+    if algorithm == "iga":
+        settings.update({key: section[key] for key in IGA_RATE_DEFAULTS if key in section})
+        return validate_iga_settings(settings, shape)
+    return validate_ga_settings(settings, shape)
+
+
+def load_config(path: Path) -> dict[str, object]:
+    path = Path(path).resolve()
+    with path.open("rb") as stream:
+        cfg = tomllib.load(stream)
+    required = set(_CONFIG_KEYS) - set(_ALGORITHMS)
+    if not required <= set(cfg) or set(cfg) - set(_CONFIG_KEYS):
+        raise ValueError("Configuration sections are missing or unknown")
+    for section, values in cfg.items():
+        _validate_keys(
+            values,
+            _CONFIG_KEYS[section],
+            optional=IGA_RATE_DEFAULTS if section == "iga" else (),
+            error=f"Missing/unknown keys in [{section}]",
+        )
+    expected = (
+        ("preprocessing", "normalization", "none"),
+        ("preprocessing", "missing_values", "reject"),
+        ("search", "encoding", "gene_condition_mask"),
+        ("ga", "selection", "tournament"),
+        ("ga", "crossover", "one_point"),
+        ("ga", "mutation", "bit_flip"),
+        ("iga", "mutation", "bit_flip"),
+        ("objective", "name", "pearson_size_v1"),
+        ("objective", "direction", "minimize"),
+        ("objective", "dispersion", "pairwise_std_ddof0"),
+    )
+    for section, key, value in expected:
+        if section in cfg and cfg[section][key] != value:
+            raise ValueError(f"Unsupported {section}.{key}; expected {value!r}")
+    algorithms = cfg["experiment"]["algorithms"]
+    if (
+        not isinstance(algorithms, list)
+        or not algorithms
+        or any(not isinstance(name, str) or name not in _ALGORITHMS for name in algorithms)
+        or len(set(algorithms)) != len(algorithms)
+    ):
+        raise ValueError("Algorithms must be a nonempty unique list drawn from ga/ba/iga/iba")
+    if any(name not in cfg for name in algorithms):
+        raise ValueError("Missing settings section for an enabled algorithm")
+    seeds = cfg["experiment"]["seeds"]
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or not all(_integer(s) for s in seeds)
+        or len(set(seeds)) != len(seeds)
+    ):
+        raise ValueError("Seeds must be unique nonnegative integers")
+    if not isinstance(cfg["experiment"]["name"], str) or not cfg["experiment"]["name"].strip():
+        raise ValueError("Experiment name must be nonempty")
+    if cfg["data"]["source"] not in ("synthetic", "csv") or not _integer(
+        cfg["data"]["synthetic_seed"]
+    ):
+        raise ValueError("Invalid data source or synthetic seed")
+    if not isinstance(cfg["data"]["path"], str):
+        raise ValueError("data.path must be a string")  # noqa: TRY004 - config validation boundary
+    if cfg["data"]["source"] == "csv":
+        if not cfg["data"]["path"].strip():
+            raise ValueError("CSV source requires data.path")
+        cfg["data"]["path"] = str((path.parent / cfg["data"]["path"]).resolve())
+    output = cfg["experiment"]["output_dir"]
+    if not isinstance(output, str) or not output.strip():
+        raise ValueError("output_dir must be nonempty")
+    cfg["experiment"]["output_dir"] = str((path.parent / output).resolve())
+    formats, dpi = cfg["visualization"]["formats"], cfg["visualization"]["dpi"]
+    if (
+        not isinstance(formats, list)
+        or not all(isinstance(x, str) for x in formats)
+        or sorted(formats) != ["png", "svg"]
+        or not _integer(dpi, 1)
+    ):
+        raise ValueError("Visualization requires PNG and SVG formats and positive integer DPI")
+    for algorithm in _ALGORITHMS:
+        if algorithm in cfg:
+            resolved_settings(cfg, algorithm=algorithm)
+    return cfg

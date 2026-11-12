@@ -1,0 +1,74 @@
+"""Signed Pearson coherence, population dispersion, and reciprocal-size penalties.
+
+The ddof=0 dispersion interpretation is a declared project choice (pearson_size_v1),
+not a resolved definition from the source paper.
+"""
+
+from collections.abc import Mapping
+
+import numpy as np
+
+from .encoding import encode
+from .types import Bicluster, ExpressionData, ObjectiveScore
+
+
+def score_bicluster(
+    data: ExpressionData,
+    bicluster: Bicluster,
+    *,
+    m1: float,
+    m2: float,
+    variance_epsilon: float = 1e-12,
+) -> ObjectiveScore:
+    for value, positive in ((m1, True), (m2, True), (variance_epsilon, False)):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.number))
+            or not np.isfinite(value)
+            or value < 0
+            or (positive and value == 0)
+        ):
+            raise ValueError(
+                "Weights must be positive finite numbers; variance tolerance nonnegative"
+            )
+    g, c = len(bicluster.rows), len(bicluster.columns)
+
+    def invalid(reason: str) -> ObjectiveScore:
+        return ObjectiveScore(None, None, None, None, None, g, c, False, reason)
+
+    if g < 2 or c < 2:
+        return invalid("too_small")
+    try:
+        encode(bicluster, n_genes=data.values.shape[0], n_conditions=data.values.shape[1])
+    except ValueError:
+        return invalid("invalid_indices")
+    block = np.asarray(data.values[np.ix_(bicluster.rows, bicluster.columns)], dtype=np.float64)
+    if not np.isfinite(block).all():
+        return invalid("non_finite")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        variances = block.var(axis=1)
+        if not np.isfinite(variances).all():
+            return invalid("numerical_error")
+        if np.any(variances <= variance_epsilon):
+            return invalid("constant_profile")
+        pairwise = np.corrcoef(block)[np.triu_indices(g, k=1)]
+        if not np.isfinite(pairwise).all():
+            return invalid("numerical_error")
+        pairwise = np.clip(pairwise, -1.0, 1.0)
+        mean, std = float(pairwise.mean()), float(pairwise.std(ddof=0))
+        gp, cp = float(m1 / g), float(m2 / c)
+        cost = 1.0 - mean + std + gp + cp
+    if not np.isfinite(cost):
+        return invalid("numerical_error")
+    return ObjectiveScore(cost, mean, std, gp, cp, g, c, True, None)
+
+
+def objective_settings(settings: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "name": "pearson_size_v1",
+        "direction": "minimize",
+        "dispersion": "pairwise_std_ddof0",
+        "m1": settings["m1"],
+        "m2": settings["m2"],
+        "variance_epsilon": settings["variance_epsilon"],
+    }
