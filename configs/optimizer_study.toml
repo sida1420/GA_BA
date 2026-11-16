@@ -1,0 +1,76 @@
+[search]
+population_size = 16
+max_evaluations = 10000
+inertia_horizon = 624
+min_rows = 2
+min_columns = 2
+m1 = 1.0
+m2 = 10.0
+variance_epsilon = 1e-12
+
+[development]
+matrix_seeds = [42, 123, 73, 607, 809, 1213, 1619]
+optimizer_seeds = [0, 11, 19, 29]
+screen_matrix_seeds = [42, 73, 607]
+screen_optimizer_seeds = [0, 11, 29]
+real_matrix = "data/spellman_cdc15_orf256.csv"
+
+[development.stagnation]
+max_evaluations = 5000
+stagnation_sweeps = 8
+cooldown_sweeps = 4
+
+[development.refinement]
+max_evaluations = 5000
+fixed_bat_sweeps = 7
+support_edit_probability = 0.25
+
+[development.handoff]
+max_evaluations = 5000
+fixed_bat_sweeps = 7
+policies = ["retain_slots", "retain_survivors_reset_new", "retain_bat_population"]
+
+[development.retuning]
+screen_budget = 2000
+refine_budget = 5000
+selection_budget = 10000
+refine_count = 6
+finalist_count = 3
+population_sizes = [16, 32, 50]
+ranking = "equal_matrix_relative_cost"
+
+[holdout]
+matrix_seeds = [2347, 3011, 4513, 5801, 6619, 7919]
+optimizer_seeds = [7, 17, 37, 47]
+real_accessions = ["GSE4987", "GSE15147"]
+
+[execution]
+workers = 4
+blas_threads = 1
+bootstrap_resamples = 10000
+bootstrap_seed = 1207
+
+[promotion]
+minimum_relative_cost_gain = 0.01
+equivalence_margin = 0.01
+maximum_other_domain_regression = 0.02
+maximum_per_real_matrix_regression = 0.05
+maximum_synthetic_jaccard_loss = 0.02
+tie_tolerance = 1e-12
+
+[references]
+iga = "configs/iga_tuned.toml"
+iba = "configs/iba_tuned.toml"
+hybrid = "configs/hybrid_tuned.toml"
+hybrid_phase_control = "scripts/hybrid_ablation.py"
+ga_ba = "configs/ga_ba_baseline.toml"
+
+[[replay]]
+directory = "results/hybrid_iga_ablation/607/hybrid"
+seed = 11
+fingerprint = "cdf8c2d4b2fb10ffe87d798f50a014b0fe503e90fb3d2c37f4b1f60aa9f4289c"
+
+[[replay]]
+directory = "results/hybrid_iga_ablation_yeast/spellman_cdc15_orf256/hybrid"
+seed = 11
+fingerprint = "ae1bfa3a86aa933061f7bbe3709f8d58850443d89cd85781614db80c3de08326"

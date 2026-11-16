@@ -10,10 +10,11 @@ from iga_iba.config import validate_ga_settings, validate_probability
 from iga_iba.data import validate_expression
 from iga_iba.types import ExpressionData, OptimizationResult
 
-from .base import Mask, Optimizer, Population, SearchContext, seeded_rng
+from .base import Mask, Optimizer, Population, SearchContext, logistic_masks, seeded_rng
 
 Mating = Callable[[], tuple[tuple[Mask, Mask], tuple[float, float]]]
 PrepareMating = Callable[[Sequence[Mask], Sequence[float | None], np.random.Generator], Mating]
+ChildMutation = Callable[[Mask, np.random.Generator, float], Mask]
 
 
 def tournament_select(costs: Sequence[float | None], rng: np.random.Generator, *, size: int) -> int:
@@ -78,17 +79,27 @@ def _run_genetic_search(
     cfg: Mapping[str, object],
     algorithm: str,
     prepare_mating: PrepareMating,
+    mutate_child: ChildMutation | None = None,
     variant: str | None = None,
 ) -> OptimizationResult:
     """Run the counted genetic search with the caller's mating policy."""
     context = SearchContext(data, cfg, seeded_rng(seed))
-    population = context.initialize()
+    masks = (
+        logistic_masks(cfg["population_size"], sum(data.values.shape), context.rng)
+        if cfg.get("initialization") == "logistic"
+        else None
+    )
+    population = context.initialize(masks)
     context.checkpoint(population)
     for _ in range(cfg["max_generations"]):
         if not context.remaining:
             break
         population = genetic_step(
-            population, context, elite_count=cfg["elite_count"], prepare_mating=prepare_mating
+            population,
+            context,
+            elite_count=cfg["elite_count"],
+            prepare_mating=prepare_mating,
+            mutate_child=mutate_child,
         ).population
         context.checkpoint(population)
     return context.result(seed=seed, algorithm=algorithm, variant=variant)
@@ -106,7 +117,7 @@ def genetic_step(
     *,
     elite_count: int,
     prepare_mating: PrepareMating,
-    mutate_child: Callable[[Mask, np.random.Generator, float], Mask] | None = None,
+    mutate_child: ChildMutation | None = None,
 ) -> GeneticStepResult:
     """One generation, with saved-score survivors and provenance for state handoff."""
     masks, scores, rng = population.masks, population.scores, context.rng

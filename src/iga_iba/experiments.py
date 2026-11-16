@@ -76,7 +76,13 @@ def run_experiment(config_path: Path, *, output_dir: Path | None = None) -> Path
     for key in ("m1", "m2", "variance_epsilon"):
         cfg["objective"][key] = settings[key]
     if "hybrid" in cfg:
-        cfg["hybrid"] = {**HYBRID_OPERATOR_DEFAULTS, **cfg["hybrid"]}
+        hybrid_settings = settings_by_algorithm.get("hybrid") or resolved_settings(
+            cfg, data.values.shape, algorithm="hybrid"
+        )
+        cfg["hybrid"].update({key: hybrid_settings[key] for key in HYBRID_OPERATOR_DEFAULTS})
+        for key in ("stagnation_sweeps", "cooldown_sweeps"):
+            if key in hybrid_settings:
+                cfg["hybrid"][key] = hybrid_settings[key]
     output = Path(output_dir or cfg["experiment"]["output_dir"]).resolve()
     output.mkdir(parents=True, exist_ok=False)
     cfg["experiment"]["output_dir"] = str(output)

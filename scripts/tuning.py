@@ -44,7 +44,19 @@ def write_json(path, payload):
         stream.write("\n")
 
 
-def run_study(*, candidates, references, train, validation, stages, run_trial, output, workers):
+def run_study(
+    *,
+    candidates,
+    references,
+    train,
+    validation,
+    stages,
+    run_trial,
+    output,
+    workers,
+    eligible_references=(),
+    on_selected=None,
+):
     """Persist the training-selected configuration before evaluating held-out cases."""
     if workers < 1:
         raise ValueError("workers must be positive")
@@ -54,7 +66,14 @@ def run_study(*, candidates, references, train, validation, stages, run_trial, o
         os.environ[key] = "1"
     write_json(output / "configurations.json", candidates)
     write_json(
-        output / "protocol.json", {"train": train, "validation": validation, "stages": stages}
+        output / "protocol.json",
+        {
+            "train": train,
+            "validation": validation,
+            "stages": stages,
+            "references": references,
+            "eligible_references": list(eligible_references),
+        },
     )
     names = list(candidates)
     with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -68,14 +87,18 @@ def run_study(*, candidates, references, train, validation, stages, run_trial, o
                 output / f"train_{budget}.csv",
                 run_trial=run_trial,
             )
-            finalists = [name for name in rank(rows) if name not in references][:keep]
-            names = references + finalists
+            finalists = [
+                name for name in rank(rows) if name not in references or name in eligible_references
+            ][:keep]
+            names = list(dict.fromkeys(references + finalists))
             print(f"Training at {budget} selected {finalists}", flush=True)
         winner = finalists[0]
         write_json(
             output / "selected.json",
             {"configuration": winner, "overrides": candidates[winner]},
         )
+        if on_selected is not None:
+            on_selected(winner, candidates[winner])
         evaluate(
             pool,
             candidates,

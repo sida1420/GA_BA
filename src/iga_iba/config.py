@@ -8,6 +8,8 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .hybrid_schedule import plan_hybrid_schedule
+
 _CONFIG_KEYS = {
     "experiment": {"name", "algorithms", "seeds", "output_dir"},
     "data": {"source", "path", "synthetic_seed"},
@@ -52,13 +54,28 @@ IGA_RATE_DEFAULTS = {
     "mutation_at_mean_ratio": 0.75,
 }
 _CONFIG_KEYS["iga"] = _CONFIG_KEYS["ga"] | _IGA_OPTIONS
+_IGA_OPTIONAL = {*IGA_RATE_DEFAULTS, "initialization", "fitness_mapping"}
+_GENETIC_MUTATIONS = ("bit_flip", "swap", "insertion", "swap_insertion")
+_BAT_MUTATIONS = ("bit_flip", "best_guided_flip")
+_FITNESS_MAPPINGS = ("linear", "inverse_cost")
+_INITIALIZATIONS = ("uniform", "logistic")
+_BAT_POLICIES = {"acceptance", "guide_update"}
 _IBA_OPTIONS = {"inertia_schedule", "inertia_min", "inertia_max", "mutation_probability"}
+_IBA_OPTIONAL = _BAT_POLICIES | {"initialization", "bat_mutation", "inertia_horizon"}
 _CONFIG_KEYS["iba"] = _CONFIG_KEYS["ba"] | _IBA_OPTIONS
 _HYBRID_CONTROLS = {"schedule", "initialization", "state_policy", "iba_enabled", "iga_enabled"}
 HYBRID_OPERATOR_DEFAULTS = {
     "genetic_mutation": "swap_insertion",
     "fitness_mapping": "inverse_cost",
     "bat_mutation": "best_guided_flip",
+}
+_STAGNATION_DEFAULTS = {"stagnation_sweeps": 8, "cooldown_sweeps": 4}
+_HYBRID_OPTIONAL = {
+    *HYBRID_OPERATOR_DEFAULTS,
+    *_STAGNATION_DEFAULTS,
+    "bat_sweeps_per_iga",
+    "genetic_parent_policy",
+    "support_edit_probability",
 }
 _CONFIG_KEYS["hybrid"] = _HYBRID_CONTROLS
 _ALGORITHMS = ("ga", "ba", "iga", "iba", "hybrid")
@@ -171,12 +188,26 @@ def validate_ba_settings(
     config: Mapping[str, object], shape: tuple[int, int] | None = None
 ) -> dict[str, object]:
     _validate_keys(
-        config, _COMMON_KEYS | _BA_KEYS, error="BA settings have missing or unknown keys"
+        config,
+        _COMMON_KEYS | _BA_KEYS,
+        optional=_BAT_POLICIES,
+        error="BA settings have missing or unknown keys",
     )
     settings = dict(config)
     settings.update(validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape))
-    if settings["transfer"] != "v_atan" or settings["local_search"] != "best_sparse_flip":
+    if settings["transfer"] != "v_atan" or settings["local_search"] not in (
+        "best_sparse_flip",
+        "none",
+    ):
         raise ValueError("Unsupported BA transfer or local search")
+    if settings.get("acceptance", "current_bat") not in (
+        "current_bat",
+        "global_best",
+        "valid_replace",
+    ):
+        raise ValueError("Unsupported bat acceptance")
+    if settings.get("guide_update", "immediate") not in ("immediate", "end_of_sweep"):
+        raise ValueError("Unsupported bat guide_update")
     for key in _BA_KEYS - {"transfer", "local_search"}:
         settings[key] = validate_nonnegative_number(settings[key], name=f"BA {key}")
     if not settings["frequency_min"] < settings["frequency_max"]:
@@ -203,9 +234,14 @@ def validate_iba_settings(
 ) -> dict[str, object]:
     bat_keys = _COMMON_KEYS | _BA_KEYS
     _validate_keys(
-        config, bat_keys | _IBA_OPTIONS, error="IBA settings have missing or unknown keys"
+        config,
+        bat_keys | _IBA_OPTIONS,
+        optional=_IBA_OPTIONAL,
+        error="IBA settings have missing or unknown keys",
     )
-    settings = validate_ba_settings({key: config[key] for key in bat_keys}, shape)
+    settings = validate_ba_settings(
+        {key: config[key] for key in config.keys() & (bat_keys | _BAT_POLICIES)}, shape
+    )
     schedule = config["inertia_schedule"]
     if schedule not in ("fixed", "arctan_decay", "paper_arctan"):
         raise ValueError("Unsupported IBA inertia schedule")
@@ -216,7 +252,23 @@ def validate_iba_settings(
         inertia_max=upper,
         mutation_probability=validate_probability(config["mutation_probability"]),
     )
+    if "inertia_horizon" in config:
+        horizon = config["inertia_horizon"]
+        if schedule == "fixed" or not _integer(horizon, 1):
+            raise ValueError(
+                "IBA inertia_horizon requires arctangent inertia and a positive integer"
+            )
+        settings["inertia_horizon"] = horizon
+    _copy_choices(config, settings, initialization=_INITIALIZATIONS, bat_mutation=_BAT_MUTATIONS)
     return settings
+
+
+def _copy_choices(config, settings, **choices):
+    for key, allowed in choices.items():
+        if key in config:
+            if config[key] not in allowed:
+                raise ValueError(f"Unsupported {key}")
+            settings[key] = config[key]
 
 
 def validate_iga_settings(
@@ -226,7 +278,7 @@ def validate_iga_settings(
     _validate_keys(
         config,
         _COMMON_KEYS | _IGA_KEYS,
-        optional=IGA_RATE_DEFAULTS,
+        optional=_IGA_OPTIONAL | {"mutation"},
         error="IGA settings have missing or unknown keys",
     )
     settings = _validate_genetic_settings({key: config[key] for key in genetic_keys}, shape)
@@ -243,6 +295,13 @@ def validate_iga_settings(
     for operator in ("crossover", "mutation"):
         if settings[f"{operator}_floor_ratio"] > settings[f"{operator}_at_mean_ratio"]:
             raise ValueError(f"IGA {operator} floor ratio cannot exceed its at-mean ratio")
+    _copy_choices(
+        config,
+        settings,
+        initialization=_INITIALIZATIONS,
+        fitness_mapping=_FITNESS_MAPPINGS,
+        mutation=_GENETIC_MUTATIONS,
+    )
     return settings
 
 
@@ -252,39 +311,79 @@ def validate_hybrid_settings(
     _validate_keys(
         config,
         _COMMON_KEYS | _HYBRID_CONTROLS | {"iga", "iba"},
-        optional=HYBRID_OPERATOR_DEFAULTS,
+        optional=_HYBRID_OPTIONAL,
         error="Hybrid settings have missing or unknown keys",
     )
     common = validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape)
     settings = {
         **common,
         **{k: config[k] for k in _HYBRID_CONTROLS},
-        **{k: config.get(k, v) for k, v in HYBRID_OPERATOR_DEFAULTS.items()},
     }
-    if settings["schedule"] != "iba_then_iga" or settings["state_policy"] not in (
+    if settings["schedule"] not in ("iba_then_iga", "stagnation_iba_iga") or settings[
+        "state_policy"
+    ] not in (
         "retain_survivors_reset_new",
         "retain_slots",
+        "retain_bat_population",
     ):
         raise ValueError("Unsupported hybrid schedule or state policy")
-    if settings["initialization"] not in ("uniform", "logistic"):
+    if settings["initialization"] not in _INITIALIZATIONS:
         raise ValueError("Unsupported hybrid initialization")
     for key in ("iba_enabled", "iga_enabled"):
         if type(settings[key]) is not bool:
             raise ValueError(f"Hybrid {key} must be Boolean")
     if not (settings["iba_enabled"] or settings["iga_enabled"]):
         raise ValueError("At least one hybrid phase must be enabled")
-    choices = {
-        "genetic_mutation": ("bit_flip", "swap", "insertion", "swap_insertion"),
-        "fitness_mapping": ("linear", "inverse_cost"),
-        "bat_mutation": ("bit_flip", "best_guided_flip"),
-    }
-    for key, values in choices.items():
-        if settings[key] not in values:
-            raise ValueError(f"Unsupported hybrid {key}")
+    sweeps = config.get("bat_sweeps_per_iga", 1)
+    if not _integer(sweeps, 1) or sweeps not in (1, 3, 7):
+        raise ValueError("Hybrid bat_sweeps_per_iga must be 1, 3, or 7")
+    if sweeps != 1 and not (settings["iba_enabled"] and settings["iga_enabled"]):
+        raise ValueError("A bat-heavy schedule requires both hybrid phases")
+    if "bat_sweeps_per_iga" in config:
+        settings["bat_sweeps_per_iga"] = sweeps
+    if settings["schedule"] == "stagnation_iba_iga":
+        if (
+            not (settings["iba_enabled"] and settings["iga_enabled"])
+            or "bat_sweeps_per_iga" in config
+        ):
+            raise ValueError("Stagnation scheduling requires both phases and no fixed sweep ratio")
+        for key, default in _STAGNATION_DEFAULTS.items():
+            value = config.get(key, default)
+            if not _integer(value, 1):
+                raise ValueError(f"Hybrid {key} must be a positive integer")
+            settings[key] = value
+    elif _STAGNATION_DEFAULTS.keys() & config.keys():
+        raise ValueError("Stagnation settings require the stagnation_iba_iga schedule")
     for name, validator in (("iga", validate_iga_settings), ("iba", validate_iba_settings)):
         settings[name] = validator(config[name], shape)
         if any(settings[name][k] != v for k, v in common.items()):
             raise ValueError("Hybrid phases must share common search and objective settings")
+    # The hybrid has one initializer, selected at its top level. Phase operators
+    # can inherit standalone choices, unless the hybrid makes an explicit override.
+    inherited = {
+        "genetic_mutation": settings["iga"].get("mutation"),
+        "fitness_mapping": settings["iga"].get("fitness_mapping"),
+        "bat_mutation": settings["iba"].get("bat_mutation"),
+    }
+    for key, default in HYBRID_OPERATOR_DEFAULTS.items():
+        settings[key] = config.get(key, default if inherited[key] is None else inherited[key])
+    _copy_choices(
+        settings,
+        settings,
+        genetic_mutation=_GENETIC_MUTATIONS,
+        fitness_mapping=_FITNESS_MAPPINGS,
+        bat_mutation=_BAT_MUTATIONS,
+    )
+    _copy_choices(config, settings, genetic_parent_policy=("population", "archive_roulette"))
+    if "support_edit_probability" in config:
+        settings["support_edit_probability"] = validate_probability(
+            config["support_edit_probability"]
+        )
+    if not settings["iga_enabled"] and (
+        settings.get("genetic_parent_policy") == "archive_roulette"
+        or settings.get("support_edit_probability", 0) > 0
+    ):
+        raise ValueError("Genetic refinement requires an enabled IGA phase")
     return settings
 
 
@@ -300,7 +399,7 @@ def resolved_settings(
     if algorithm == "hybrid":
         if "iga" not in config or "iba" not in config:
             raise ValueError("Hybrid requires both iga and iba settings sections")
-        return validate_hybrid_settings(
+        hybrid_settings = validate_hybrid_settings(
             {
                 **settings,
                 **section,
@@ -309,6 +408,8 @@ def resolved_settings(
             },
             shape,
         )
+        plan_hybrid_schedule(hybrid_settings)
+        return hybrid_settings
     if algorithm == "ba":
         settings.update(section)
         return validate_ba_settings(settings, shape)
@@ -323,7 +424,9 @@ def resolved_settings(
     if algorithm == "iba":
         return validate_iba_settings(settings, shape)
     if algorithm == "iga":
-        settings.update({key: section[key] for key in IGA_RATE_DEFAULTS if key in section})
+        settings.update({key: section[key] for key in _IGA_OPTIONAL if key in section})
+        if section["mutation"] != "bit_flip":
+            settings["mutation"] = section["mutation"]
         return validate_iga_settings(settings, shape)
     return validate_ga_settings(settings, shape)
 
@@ -339,9 +442,12 @@ def load_config(path: Path) -> dict[str, object]:
         _validate_keys(
             values,
             _CONFIG_KEYS[section],
-            optional=IGA_RATE_DEFAULTS
-            if section == "iga"
-            else (HYBRID_OPERATOR_DEFAULTS if section == "hybrid" else ()),
+            optional={
+                "ba": _BAT_POLICIES,
+                "iba": _IBA_OPTIONAL,
+                "iga": _IGA_OPTIONAL,
+                "hybrid": _HYBRID_OPTIONAL,
+            }.get(section, ()),
             error=f"Missing/unknown keys in [{section}]",
         )
     expected = (
@@ -351,7 +457,6 @@ def load_config(path: Path) -> dict[str, object]:
         ("ga", "selection", "tournament"),
         ("ga", "crossover", "one_point"),
         ("ga", "mutation", "bit_flip"),
-        ("iga", "mutation", "bit_flip"),
         ("objective", "name", "pearson_size_v1"),
         ("objective", "direction", "minimize"),
         ("objective", "dispersion", "pairwise_std_ddof0"),

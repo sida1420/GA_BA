@@ -1,4 +1,5 @@
 import itertools
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -295,3 +296,68 @@ def test_invalid_initial_population_can_recover(ba_config, monkeypatch):
     assert result.history[0].scores == {"valid_count": 0.0}
     assert result.history[-1].scores["best_cost"] == pytest.approx(3.0)
     assert result.metadata["evaluations"] == 3
+
+
+@pytest.mark.parametrize(
+    "acceptance,timing,first_cost,draw,first_accepted,second_guide",
+    [
+        ("current_bat", "immediate", 1.5, 0.2, True, 1.0),
+        ("global_best", "immediate", 1.5, 0.2, False, 1.0),
+        ("global_best", "immediate", 0.9, 0.9, False, 0.9),
+        ("global_best", "immediate", 0.9, 0.2, True, 0.9),
+        ("global_best", "end_of_sweep", 0.9, 0.2, True, 1.0),
+        ("valid_replace", "end_of_sweep", 3.0, 0.9, True, 1.0),
+        ("valid_replace", "end_of_sweep", None, 0.9, False, 1.0),
+    ],
+)
+def test_bat_acceptance_uses_pre_evaluation_guide(
+    ba_config, monkeypatch, acceptance, timing, first_cost, draw, first_accepted, second_guide
+):
+    old_guide = np.array([True, False])
+    new_guide = np.array([False, True])
+    current = np.array([True, True])
+    population = ba.Population([current.copy(), current.copy()], [score(2.0), score(2.0)])
+    state = ba.make_bat_state(2, 2, loudness_initial=0.8)
+    context = SimpleNamespace(
+        remaining=2,
+        rng=SimpleNamespace(random=lambda: draw),
+        best_mask=old_guide.copy(),
+        best_score=score(1.0),
+    )
+    guides = []
+
+    def global_proposal(mask, velocity, guide, rng, **kwargs):
+        guides.append(guide.copy())
+        return new_guide, velocity
+
+    scores = iter((score(first_cost), score(1.7)))
+
+    def evaluate(mask):
+        result = next(scores)
+        context.remaining -= 1
+        if result.valid and result.cost < context.best_score.cost:
+            context.best_mask, context.best_score = mask.copy(), result
+        return mask, result
+
+    context.evaluate = evaluate
+    monkeypatch.setattr(ba, "propose_global", global_proposal)
+    mutation_guides = []
+
+    def mutate(mask, guide, rng):
+        mutation_guides.append(guide.copy())
+        return mask
+
+    ba.bat_step(
+        population,
+        state,
+        context,
+        cfg={**ba_config, "local_search": "none", "acceptance": acceptance, "guide_update": timing},
+        sweep=1,
+        total_sweeps=1,
+        mutate_guided=mutate,
+    )
+    assert population.scores[0].cost == (first_cost if first_accepted else 2.0)
+    assert context.best_score.cost == min(1.0, first_cost if first_cost is not None else 1.0)
+    np.testing.assert_array_equal(guides, [old_guide, new_guide if second_guide < 1 else old_guide])
+    np.testing.assert_array_equal(mutation_guides, guides)
+    assert bool(state.loudness[0] < 0.8) == (first_accepted and acceptance != "valid_replace")

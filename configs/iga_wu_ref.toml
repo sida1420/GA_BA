@@ -1,0 +1,53 @@
+# Wu-oriented reference. Parameters and unresolved choices are documented in the progress file.
+
+[experiment]
+name = "iga_wu_ref"
+algorithms = ["iga"]
+seeds = [11]
+output_dir = "../results/iga_wu_ref"
+
+[data]
+source = "synthetic"
+path = ""
+synthetic_seed = 42
+
+[preprocessing]
+normalization = "none"
+missing_values = "reject"
+
+[search]
+encoding = "gene_condition_mask"
+population_size = 16
+max_generations = 624
+max_evaluations = 10000
+min_rows = 2
+min_columns = 2
+
+[objective]
+name = "pearson_size_v1"
+direction = "minimize"
+m1 = 1.0
+m2 = 10.0
+dispersion = "pairwise_std_ddof0"
+variance_epsilon = 1e-12
+
+[visualization]
+formats = ["png", "svg"]
+dpi = 150
+
+[iga]
+selection = "roulette"
+tournament_size = 3
+crossover = "two_point"
+crossover_probability = 0.8
+mutation = "swap_insertion"
+mutation_probability = 0.1
+elite_count = 0
+adaptive_crossover = true
+adaptive_mutation = true
+crossover_floor_ratio = 0.0
+crossover_at_mean_ratio = 0.875
+mutation_floor_ratio = 0.0
+mutation_at_mean_ratio = 0.75
+initialization = "logistic"
+fitness_mapping = "inverse_cost"

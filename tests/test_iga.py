@@ -165,6 +165,108 @@ def test_iga_custom_rates_control_mating(iga_config, monkeypatch):
     assert rates == pytest.approx((0.05, 0.09))
 
 
+def test_archive_mating_uses_distinct_valid_donor_and_can_exchange_an_endpoint(
+    iga_config, monkeypatch
+):
+    archive = np.array([True, True, False, True, True, False])
+    donor = archive.copy()
+    donor[-1] = True
+    invalid = ~archive
+    recorded = []
+
+    def no_difference_in_cut(first, second, rng, *, probability):
+        assert first is archive and second is donor
+        assert probability == 1.0
+        return first.copy(), second.copy()
+
+    monkeypatch.setattr(iga, "two_point_crossover", no_difference_in_cut)
+    settings = validate_iga_settings({**iga_config, "crossover": "two_point"})
+    mate = iga._prepare_mating(
+        settings,
+        [archive.copy(), donor, invalid],
+        [1.0, 2.0, None],
+        np.random.default_rng(1),
+        fitness_mapping="inverse_cost",
+        archive=(archive, 1.0),
+        observe_mating=recorded.append,
+    )
+    children, _ = mate()
+    np.testing.assert_array_equal(children[0], donor)
+    np.testing.assert_array_equal(children[1], archive)
+    assert recorded == ["recombined"]
+
+
+def test_archive_mating_falls_back_to_base_mutation_without_a_weighted_donor(iga_config):
+    archive = np.array([True, True, False, True, True, False])
+    recorded = []
+    settings = validate_iga_settings(iga_config)
+    mate = iga._prepare_mating(
+        settings,
+        [archive.copy(), ~archive],
+        [1.0, None],
+        np.random.default_rng(1),
+        fitness_mapping="linear",
+        archive=(archive, 1.0),
+        observe_mating=recorded.append,
+    )
+    children, rates = mate()
+    assert recorded == ["mutation_only"]
+    assert rates == (settings["mutation_probability"],) * 2
+    assert all(np.array_equal(child, archive) and child is not archive for child in children)
+    assert not np.shares_memory(*children)
+
+
+def test_support_edit_uses_other_segment_when_selected_segment_has_no_eligible_bits():
+    class FirstChoice:
+        def integers(self, high):
+            assert high == 2
+            return 0
+
+        def choice(self, eligible):
+            np.testing.assert_array_equal(eligible, [2])
+            return 2
+
+    mask = np.array([True, True, True, True, False])
+    edited = iga.support_edit(
+        mask, FirstChoice(), n_genes=2, n_conditions=3, min_rows=2, min_columns=2
+    )
+    assert edited.all()
+    assert np.count_nonzero(mask != edited) == 1
+
+
+def test_support_edit_changes_one_selected_dimension_without_crossing_minimum():
+    mask = np.array([True, True, True, False, True, True, False])
+    dims = {"n_genes": 4, "n_conditions": 3, "min_rows": 2, "min_columns": 2}
+    rng = np.random.default_rng(11)
+    edits = [iga.support_edit(mask, rng, **dims) for _ in range(300)]
+    assert all(np.count_nonzero(mask != edited) == 1 for edited in edits)
+    assert all(edited[:4].sum() >= 2 and edited[4:].sum() >= 2 for edited in edits)
+    gene_edits = sum(np.any(mask[:4] != edited[:4]) for edited in edits)
+    assert 100 < gene_edits < 200
+    assert any(edited[:4].sum() == 2 for edited in edits)
+    assert any(edited[4:].sum() == 3 for edited in edits)
+
+
+def test_mixed_support_branch_can_edit_a_zero_rate_child_after_repair():
+    def forbidden(*args):
+        raise AssertionError("Selected support branch must skip the original mutator")
+
+    dims = {"n_genes": 3, "n_conditions": 5, "min_rows": 2, "min_columns": 2}
+    mask = np.zeros(8, dtype=bool)
+    edited = iga.mixed_mutation(
+        mask,
+        np.random.default_rng(11),
+        0.0,
+        mutate=forbidden,
+        edit_probability=1.0,
+        dimensions=dims,
+    )
+    assert edited[:3].sum() >= 2
+    assert edited[3:].sum() >= 2
+    assert edited.sum() == 5
+    assert not mask.any()
+
+
 @pytest.mark.parametrize("elites,expected", [(0, [6, 12, 13]), (3, [6, 9, 12, 13])])
 def test_iga_elite_count_changes_offspring_budget(iga_config, elites, expected):
     data, _ = make_synthetic(seed=42)

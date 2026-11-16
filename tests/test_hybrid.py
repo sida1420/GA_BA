@@ -39,6 +39,268 @@ def hybrid_config(iga_config, iba_config):
     }
 
 
+@pytest.mark.parametrize("phase", ["iga", "iba"])
+def test_wu_reference_matches_isolated_hybrid_phase(phase):
+    from pathlib import Path
+
+    from iga_iba.config import load_config, resolved_settings
+
+    config_dir = Path(__file__).resolve().parents[1] / "configs"
+    hybrid_cfg = load_config(config_dir / "hybrid_wu_ref.toml")
+    standalone = load_config(config_dir / f"{phase}_wu_ref.toml")
+    for config in (hybrid_cfg, standalone):
+        config["search"].update(max_evaluations=39, max_generations=10)
+    for name in ("iga", "iba"):
+        hybrid_cfg["hybrid"][f"{name}_enabled"] = name == phase
+    if phase == "iba":
+        hybrid_cfg["iba"].update(standalone["iba"])
+    else:
+        hybrid_cfg["hybrid"]["state_policy"] = "retain_bat_population"
+    data, _ = make_synthetic(seed=73)
+    shape = data.values.shape
+    isolated = hybrid.HybridIGAIBA(
+        resolved_settings(hybrid_cfg, shape, algorithm="hybrid")
+    ).optimize(data, seed=11)
+    optimizer = iga.IGA if phase == "iga" else iba.IBA
+    reference = optimizer(resolved_settings(standalone, shape, algorithm=phase)).optimize(
+        data, seed=11
+    )
+    assert reference.biclusters == isolated.biclusters
+    assert reference.metadata["best_score"] == isolated.metadata["best_score"]
+    assert reference.metadata["evaluations"] == isolated.metadata["evaluations"] == 39
+    assert [(p.evaluations, p.scores) for p in reference.history] == [
+        (p.evaluations, {k: v for k, v in p.scores.items() if k not in ("phase", "cycle")})
+        for p in isolated.history
+    ]
+
+
+def test_hybrid_phase_operator_inheritance_and_override(hybrid_config):
+    for key in ("genetic_mutation", "fitness_mapping", "bat_mutation"):
+        hybrid_config.pop(key, None)
+    hybrid_config["iga"].update(mutation="insertion", fitness_mapping="linear")
+    hybrid_config["iba"]["bat_mutation"] = "bit_flip"
+    effective = validate_hybrid_settings(hybrid_config)
+    assert effective["genetic_mutation"] == "insertion"
+    assert effective["fitness_mapping"] == "linear"
+    assert effective["bat_mutation"] == "bit_flip"
+    hybrid_config["genetic_mutation"] = "swap"
+    assert validate_hybrid_settings(hybrid_config)["genetic_mutation"] == "swap"
+
+
+def test_refinement_options_work_through_saved_experiment(hybrid_file, tmp_path):
+    from iga_iba.experiments import run_experiment
+    from iga_iba.results import load_results
+
+    text = hybrid_file.read_text(encoding="utf-8").replace(
+        "[hybrid]",
+        '[hybrid]\ngenetic_parent_policy = "archive_roulette"\nsupport_edit_probability = 1.0',
+    )
+    hybrid_file.write_text(text, encoding="utf-8")
+    directory = run_experiment(hybrid_file, output_dir=tmp_path / "refinement")
+    result = next(r for r in load_results(directory) if r.metadata["algorithm"] == "hybrid")
+    assert result.metadata["evaluations"] == 20
+    assert result.metadata["phase_evaluations"]["iga"] == 6
+    assert sum(result.metadata["archive_matings"].values()) == 3
+    assert result.metadata["settings"]["support_edit_probability"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"genetic_parent_policy": "unknown"},
+        {"support_edit_probability": -0.25},
+        {"support_edit_probability": 1.25},
+        {"genetic_parent_policy": "archive_roulette", "iga_enabled": False},
+    ],
+)
+def test_refinement_settings_reject_unsupported_values(hybrid_config, change):
+    with pytest.raises(ValueError):
+        validate_hybrid_settings({**hybrid_config, **change})
+
+
+@pytest.mark.parametrize(
+    "cap,expected,bat_calls,iga_calls",
+    [
+        (17, [(1, 1, 4, 8), (1, 1, 8, 12), (1, 1, 12, 16), (1, 2, 16, 17)], 12, 1),
+        (19, [(1, 1, 4, 8), (1, 1, 8, 12), (1, 1, 12, 16), (1, 2, 16, 18), (2, 1, 18, 19)], 13, 2),
+    ],
+)
+def test_bat_heavy_schedule_accounts_for_partial_phases(
+    hybrid_config, cap, expected, bat_calls, iga_calls
+):
+    config = deepcopy(hybrid_config)
+    for settings in (config, config["iga"], config["iba"]):
+        settings.update(population_size=4, max_evaluations=cap, max_generations=10)
+    config["iba"].update(inertia_schedule="paper_arctan", inertia_horizon=27)
+    config["bat_sweeps_per_iga"] = 3
+    data, _ = make_synthetic(seed=42)
+    result = hybrid.HybridIGAIBA(config).optimize(data, seed=11)
+    assert result.metadata["variant"] == "fixed_budget_iba_iga_v2"
+    assert result.metadata["phase_evaluations"] == {
+        "initialization": 4,
+        "iba": bat_calls,
+        "iga": iga_calls,
+    }
+    assert result.metadata["inertia_horizon"] == 27
+    assert [
+        (event["cycle"], event["phase"], event["start"], event["end"])
+        for event in result.metadata["phase_events"][1:]
+    ] == expected
+
+
+def test_saved_fixed_schedule_rejects_modified_event(hybrid_file, tmp_path):
+    from iga_iba.experiments import run_experiment
+    from iga_iba.results import load_results, validate_result
+
+    text = hybrid_file.read_text(encoding="utf-8").replace(
+        "[hybrid]", "[hybrid]\nbat_sweeps_per_iga = 3"
+    )
+    hybrid_file.write_text(text, encoding="utf-8")
+    directory = run_experiment(hybrid_file, output_dir=tmp_path / "fixed")
+    result = next(r for r in load_results(directory) if r.metadata["algorithm"] == "hybrid")
+    assert result.metadata["variant"] == "fixed_budget_iba_iga_v2"
+    assert result.metadata["phase_events"][-1]["end"] == 20
+    result.metadata["phase_events"][1]["start"] += 1
+    with pytest.raises(ValueError, match="phase event"):
+        validate_result(result)
+
+
+def test_bat_population_survives_genetic_handoff(hybrid_config, monkeypatch):
+    config = {**hybrid_config, "state_policy": "retain_bat_population"}
+    previous = []
+    original = hybrid.genetic_step
+
+    def observe_generation(population, context, **kwargs):
+        previous[:] = [mask.copy() for mask in population.masks]
+        return original(population, context, **kwargs)
+
+    def verify_bats(population, state, context, *, sweep, **kwargs):
+        if sweep > 1:
+            np.testing.assert_array_equal(population.masks, previous)
+        return iba_sweep(population, state, context, sweep=sweep, **kwargs)
+
+    iba_sweep = hybrid.bat_step
+    monkeypatch.setattr(hybrid, "genetic_step", observe_generation)
+    monkeypatch.setattr(hybrid, "bat_step", verify_bats)
+    data, _ = make_synthetic(seed=42)
+    result = hybrid.HybridIGAIBA(config).optimize(data, seed=11)
+    assert result.metadata["phase_evaluations"]["iga"] > 0
+    assert result.metadata["reachable_bat_sweeps"] > 1
+
+
+def test_stagnation_schedule_triggers_after_eight_sweeps_and_honors_cooldown(hybrid_config):
+    from iga_iba.hybrid_schedule import plan_hybrid_schedule
+
+    cfg = _stagnation_config(hybrid_config, budget=5000)
+    schedule = plan_hybrid_schedule(validate_hybrid_settings(cfg))
+    events = list(schedule.events(lambda: 2.0))
+    bursts = [event for event in events if event["reason"] == "stagnation"]
+    assert [event["cycle"] for event in bursts[:3]] == [8, 12, 16]
+    assert events[-1]["end"] == 5000
+    work = sum(event["end"] - event["start"] for event in events if event["phase"] == 2)
+    assert 250 <= work <= 1495
+
+
+@pytest.mark.parametrize("cooldown,expected", [(4, [8, 16, 20]), (10, [8, 18, 28])])
+def test_stagnation_archive_gain_restarts_clock_after_a_burst(hybrid_config, cooldown, expected):
+    from iga_iba.hybrid_schedule import plan_hybrid_schedule
+
+    cfg = _stagnation_config(hybrid_config, budget=1000)
+    cfg["cooldown_sweeps"] = cooldown
+    schedule = plan_hybrid_schedule(validate_hybrid_settings(cfg))
+    best = 2.0
+
+    def current_cost():
+        return best
+
+    cycles = []
+    for event in schedule.events(current_cost):
+        if event["reason"] == "stagnation":
+            cycles.append(event["cycle"])
+            if len(cycles) == 1:
+                best = 1.5
+    assert cycles[:3] == expected
+
+
+def test_stagnation_can_use_at_most_thirty_percent_for_iga(hybrid_config):
+    from iga_iba.hybrid_schedule import plan_hybrid_schedule
+
+    cfg = _stagnation_config(hybrid_config, budget=1000)
+    cfg.update(stagnation_sweeps=1, cooldown_sweeps=1)
+    schedule = plan_hybrid_schedule(validate_hybrid_settings(cfg))
+    work = sum(
+        event["end"] - event["start"]
+        for event in schedule.events(lambda: None)
+        if event["phase"] == 2
+    )
+    assert work <= schedule.maximum_iga < work + schedule.genetic_cost
+
+
+@pytest.mark.parametrize("budget,limit,horizon", [(19, 500, 624), (100, 1, 624), (100, 500, 1)])
+def test_stagnation_rejects_a_budget_or_clock_that_cannot_finish(
+    hybrid_config, budget, limit, horizon
+):
+    cfg = _stagnation_config(hybrid_config, budget=budget)
+    for section in (cfg, cfg["iba"], cfg["iga"]):
+        section["max_generations"] = limit
+    cfg["iba"]["inertia_horizon"] = horizon
+    data, _ = make_synthetic(seed=42)
+    with pytest.raises(ValueError, match="Stagnation schedule"):
+        hybrid.HybridIGAIBA(cfg).optimize(data, seed=0)
+
+
+def test_budget_reservation_leaves_a_partial_sweep_and_final_generation(hybrid_config):
+    from itertools import count
+
+    from iga_iba.hybrid_schedule import plan_hybrid_schedule
+
+    cfg = _stagnation_config(hybrid_config, budget=5000)
+    schedule = plan_hybrid_schedule(validate_hybrid_settings(cfg))
+    descending_cost = count(5000, -1)
+    events = list(schedule.events(lambda: next(descending_cost)))
+    bursts = [event for event in events if event["phase"] == 2]
+    assert all(event["reason"] == "budget_reservation" for event in bursts)
+    assert sum(event["end"] - event["start"] for event in bursts) == 250
+    assert bursts[0]["start"] == 4750
+    last_bat = [event for event in events if event["phase"] == 1][-1]
+    assert last_bat["end"] - last_bat["start"] == 14
+    assert bursts[-1]["end"] == 5000
+    assert bursts[-1]["end"] - bursts[-1]["start"] < 16
+
+
+def _stagnation_config(config, *, budget):
+    settings = deepcopy(config)
+    settings["schedule"] = "stagnation_iba_iga"
+    for section in (settings, settings["iba"], settings["iga"]):
+        section.update(population_size=16, max_generations=500, max_evaluations=budget)
+    settings["iga"]["elite_count"] = 0
+    settings["iba"].update(inertia_schedule="paper_arctan", inertia_horizon=624)
+    return settings
+
+
+def test_stagnation_search_round_trip_and_rejects_tampered_reason(hybrid_file, tmp_path):
+    from iga_iba.experiments import run_experiment
+    from iga_iba.results import load_results, read_json, validate_result
+
+    text = (
+        hybrid_file.read_text(encoding="utf-8")
+        .replace('"iba_then_iga"', '"stagnation_iba_iga"')
+        .replace("max_generations = 2", "max_generations = 20")
+    )
+    hybrid_file.write_text(text, encoding="utf-8")
+    directory = run_experiment(hybrid_file, output_dir=tmp_path / "stagnation")
+    result = next(r for r in load_results(directory) if r.metadata["algorithm"] == "hybrid")
+    effective = read_json(directory / "effective_config.json")
+    assert effective["hybrid"]["stagnation_sweeps"] == 8
+    assert effective["hybrid"]["cooldown_sweeps"] == 4
+    assert result.metadata["evaluations"] == 20
+    assert result.metadata["phase_evaluations"]["iga"] == 1
+    assert result.metadata["phase_events"][-1]["reason"] == "budget_reservation"
+    result.metadata["phase_events"][-1]["reason"] = "stagnation"
+    with pytest.raises(ValueError, match="phase event"):
+        validate_result(result)
+
+
 @pytest.mark.parametrize(
     "budget,counts",
     [

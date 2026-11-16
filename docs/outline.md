@@ -1,5 +1,6 @@
 # Đề cương báo cáo IGA–IBA
 
+[Final assignment report (English)](final_assignment_report.md)
 
 ## Mở đầu
 
@@ -115,10 +116,10 @@ Luồng dự kiến: dữ liệu → mã hóa và mục tiêu → thuật toán 
 
 ### 4.5. Ý nghĩa y sinh (Phân tích KEGG Pathways)
 
-<!-- TODO: gene IDs, loài, background, nguồn pathway, ngày truy xuất và hiệu chỉnh. -->
-
-Đầu ra dự kiến: nghiệm, bảng và hình trong `results/`.
-Hiện chưa có số liệu thực nghiệm để đưa ra kết luận.
+Dùng 16 bicluster từ GSE28 và GSE13097, với 256 gen nền trên mỗi ma trận.
+Trong 416 kiểm định KEGG, không có con đường nào đạt ngưỡng sau hiệu chỉnh
+Benjamini–Yekutieli. [Bản thảo 4.5](kegg_enrichment_results.md) trình bày
+phương pháp, độ phủ chú giải và các tín hiệu trước hiệu chỉnh.
 
 ## Chương 5. Kết luận và hướng phát triển
 

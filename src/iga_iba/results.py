@@ -17,6 +17,12 @@ import numpy as np
 from .config import validate_hybrid_settings
 from .data import validate_expression
 from .encoding import encode
+from .hybrid_schedule import (
+    ALTERNATING_HYBRID,
+    FIXED_BUDGET_HYBRID,
+    STAGNATION_HYBRID,
+    plan_hybrid_schedule,
+)
 from .objectives import objective_settings, score_bicluster
 from .types import Bicluster, ExpressionData, ObjectiveScore, OptimizationResult, ProgressRecord
 
@@ -200,7 +206,11 @@ def validate_result(result: OptimizationResult) -> None:
             or not np.isclose(previous_best, best.cost, rtol=1e-10, atol=1e-12)
         ):
             raise ValueError("Final history and result disagree")
-        if meta.get("variant") == "alternating_iba_iga_v1":
+        if meta["algorithm"] == "hybrid" or meta.get("variant") in (
+            ALTERNATING_HYBRID,
+            FIXED_BUDGET_HYBRID,
+            STAGNATION_HYBRID,
+        ):
             _validate_hybrid_history(result, shape)
     except (TypeError, KeyError, AttributeError, OverflowError) as error:
         raise ValueError("Malformed result record") from error
@@ -210,54 +220,61 @@ def _validate_hybrid_history(result: OptimizationResult, shape: tuple[int, int])
     """Validate phase allocation against actual counted checkpoints, without running search."""
     meta = result.metadata
     cfg = validate_hybrid_settings(meta["settings"], shape)
+    schedule = plan_hybrid_schedule(cfg)
     size, cap = cfg["population_size"], cfg["max_evaluations"]
     first = result.history[0]
     if (
         meta["algorithm"] != "hybrid"
+        or meta.get("variant") != schedule.variant
         or first.evaluations != size
         or first.scores.get("phase") != 0
         or first.scores.get("cycle") != 0
         or meta.get("phase_codes") != {"0": "initialization", "1": "iba", "2": "iga"}
     ):
         raise ValueError("Invalid hybrid phase initialization")
-    allocation = {"initialization": size, "iba": 0, "iga": 0}
-    phase, cycle, previous = (1 if cfg["iba_enabled"] else 2), 1, size
-    for point in result.history[1:]:
-        cost = size if phase == 1 else size - cfg["iga"]["elite_count"]
-        if (
-            cycle > cfg["max_generations"]
-            or point.scores.get("phase") != phase
-            or point.scores.get("cycle") != cycle
-            or point.evaluations - previous != min(cap - previous, cost)
-        ):
-            raise ValueError("Invalid hybrid phase checkpoint")
-        allocation["iba" if phase == 1 else "iga"] += point.evaluations - previous
-        previous = point.evaluations
-        if phase == 1 and cfg["iga_enabled"]:
-            phase = 2
-        else:
-            phase, cycle = (1 if cfg["iba_enabled"] else 2), cycle + 1
-    cycle_cost = (size if cfg["iba_enabled"] else 0) + (
-        size - cfg["iga"]["elite_count"] if cfg["iga_enabled"] else 0
-    )
-    terminal = min(cap, size + cfg["max_generations"] * cycle_cost)
+    terminal = schedule.terminal
     stop_reason = "max_evaluations" if terminal == cap else "max_generations"
     if meta["evaluations"] != terminal or meta["stop_reason"] != stop_reason:
         raise ValueError("Hybrid terminal evaluations or stop reason disagree with its schedule")
-    reachable = min(cfg["max_generations"], (cap - size + cycle_cost - 1) // cycle_cost)
-    horizon = (
-        (cfg["max_generations"] if cfg["iba"]["inertia_schedule"] == "paper_arctan" else reachable)
-        if cfg["iba_enabled"]
-        else 0
-    )
+    allocation = {"initialization": size, "iba": 0, "iga": 0}
+    trace = meta.get("phase_events")
+    has_trace = schedule.variant != ALTERNATING_HYBRID
+    if has_trace and (
+        not isinstance(trace, list)
+        or len(trace) != len(result.history)
+        or not _integer(meta.get("reachable_bat_sweeps"))
+    ):
+        raise ValueError("Invalid hybrid phase trace")
+    best_cost = None
+    events = schedule.events(lambda: best_cost)
+    sweeps = cycle = 0
+    for index, (point, event) in enumerate(zip(result.history, events, strict=True)):
+        phase = event["phase"]
+        cycle = event["cycle"]
+        if (
+            point.scores.get("phase") != phase
+            or point.scores.get("cycle") != cycle
+            or point.evaluations != event["end"]
+        ):
+            raise ValueError("Invalid hybrid phase checkpoint")
+        if phase:
+            allocation["iba" if phase == 1 else "iga"] += event["end"] - event["start"]
+        sweeps += phase == 1
+        if has_trace and (
+            trace[index] != event
+            or not all(_integer(trace[index][key]) for key in ("phase", "cycle", "start", "end"))
+        ):
+            raise ValueError("Invalid hybrid phase event")
+        best_cost = point.scores.get("best_cost")
     counts = meta.get("phase_evaluations")
     if (
         not isinstance(counts, dict)
         or counts != allocation
         or not all(_integer(v) for v in counts.values())
         or sum(allocation.values()) != meta["evaluations"]
-        or meta.get("reachable_cycles") != reachable
-        or meta.get("inertia_horizon") != horizon
+        or meta.get("reachable_cycles") != cycle
+        or (has_trace and meta["reachable_bat_sweeps"] != sweeps)
+        or meta.get("inertia_horizon") != schedule.inertia_horizon
         or not _integer(meta.get("initial_unique_masks"), 1)
         or meta["initial_unique_masks"] > size
     ):

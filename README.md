@@ -5,6 +5,10 @@ Improved Bat Algorithm (IBA) search for one coherent gene/condition submatrix.
 They share encoding, fitness, saved results, plots, and an offline report.
 The hybrid alternates IBA and IGA on one population under one evaluation budget.
 
+The [final assignment report](results/assignment_report/final_assignment_report.html)
+includes the algorithm, benchmark, KEGG findings, and reproducibility appendix.
+The [editable report source](docs/final_assignment_report.md) is available in Markdown.
+
 ## Structure
 
 ```text
@@ -27,7 +31,7 @@ GA_BA/
 ├── tests/               # Tests named for the modules/workflows they exercise
 ├── docs/                # Report outline, literature, implementation plan
 ├── configs/             # Matched algorithm comparison configurations
-├── scripts/             # IGA diagnosis and shared IGA/IBA tuning experiments
+├── scripts/             # IGA diagnosis and shared IGA, IBA, and hybrid tuning
 ├── data/                # Local input datasets
 ├── results/             # Generated artifacts (ignored by Git)
 ├── config.toml          # Runnable five-seed synthetic baseline
@@ -135,11 +139,206 @@ The alternative `retain_survivors_reset_new` copies survivor state by provenance
 resets each evaluated child. With zero elites, that alternative erases cross-cycle
 inertia. Both policies retain an independent best-evaluated archive.
 
-The supplied standalone methods keep their established fitness and bit-flip semantics;
-the hybrid adds the paper-specific operators. Those comparisons measure the complete
-methods. The uniform/Logistic hybrid ablation holds operators fixed to measure
+The baseline standalone configs use their original fitness and mutation rules.
+The uniform/Logistic hybrid ablation holds operators fixed to measure
 initialization separately. The generated [demo report](results/hybrid_paper_demo/report.html)
 and [validation tables](results/hybrid_paper_validation/summary.csv) use synthetic data.
+
+The [optimizer improvement study](docs/optimizer_improvement_progress.md) adds
+standalone and hybrid Wu-oriented reference configs and a paired benchmark.
+Hybrid operator settings inherit optional standalone settings unless overridden in
+`[hybrid]`. The shared initialization comes from `[hybrid]`.
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/iga_wu_ref.toml
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/iba_wu_ref.toml
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/hybrid_wu_ref.toml
+.\.venv\Scripts\python.exe -m scripts.benchmark_optimizer_variants --stage allocation --output results/optimizer_study/allocation_rerun
+.\.venv\Scripts\python.exe -m scripts.benchmark_optimizer_variants --stage stagnation --output results/optimizer_study/stagnation_rerun
+.\.venv\Scripts\python.exe -m scripts.benchmark_optimizer_variants --stage refinement --output results/optimizer_study/refinement_rerun
+.\.venv\Scripts\python.exe -m scripts.benchmark_optimizer_variants --stage handoff --output results/optimizer_study/handoff_rerun
+```
+
+The allocation benchmark sets `bat_sweeps_per_iga` to 1, 3, or 7 and records
+the evaluations actually charged to each phase, including partial phases. Set
+`[iba].inertia_horizon` explicitly when comparing different allocations with
+paper or bounded arctangent inertia so the formula uses the same denominator.
+Without this optional value, existing configurations keep their original
+denominator policy. Compare the [shared
+convergence plots and per-dataset tables](results/optimizer_study/allocation_screen/screen.md).
+
+The `stagnation_iba_iga` schedule triggers genetic work when the archive stalls.
+Its benchmark records each trigger and matches the standalone phase controls
+to the work actually performed. Use `--report-only --output <study-directory>`
+to rebuild the [comparison and plots](results/optimizer_study/stagnation_screen/screen.md)
+from saved trials.
+
+The [genetic refinement comparison](results/optimizer_study/refinement_screen/screen.md)
+tests `genetic_parent_policy = "archive_roulette"` and
+`support_edit_probability = 0.25` independently under fixed and triggered
+scheduling. Both options belong in `[hybrid]`.
+
+The [handoff comparison](results/optimizer_study/handoff_screen/screen.md)
+tests state retained by slot, state reset for evaluated children, and the
+previous bat population retained after IGA. Replay the first transfer and next
+bat sweep with the original cap and inertia horizon to check their inputs and
+acceptance decisions.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.diagnose_handoff --results results/optimizer_study/handoff_rerun
+```
+
+The [active parameter selection](results/optimizer_study/active_retuning/selection_report.md)
+screens 12 hybrids, advances six to 5,000 evaluations, and selects among three
+finalists at 10,000. It uses the wider development matrices, equal weight per
+matrix, and the strongest screened standalone means. The selected TOML is
+an experimental development configuration.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.tune_optimizer_variants --output results/optimizer_study/retuning_rerun
+```
+
+Add `--resume` to continue the same study. Completed runs are checked against
+the requested algorithm, settings, seeds, and input fingerprint. Incomplete
+jobs are preserved in sibling directories before retrying.
+
+The [final holdout report](results/optimizer_study/final_holdout/primary/report.html)
+compares the frozen hybrid with the original, tuned and Wu-oriented controls.
+It embeds shared plots and biological heatmaps for offline viewing. The
+[20,000-evaluation sensitivity](results/optimizer_study/final_holdout/sensitivity/report.html)
+uses two paired seeds and a declared larger inertia horizon.
+
+The candidate fails promotion at both budgets. At 10,000 evaluations its
+synthetic mean cost is 3.67% higher than the strongest standalone benchmark;
+original IBA wins both biological matrices. Original IBA was missing from
+the standalone control set used during development tuning. The final study
+includes it and keeps the selected hybrid experimental.
+
+The original-IBA parity configuration runs standalone IBA and an IBA-only
+hybrid together, using the original population of 50, uniform initialization,
+bounded inertia and ordinary mutation with probability 1/(genes + conditions):
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/hybrid_original_iba_parity.toml --output results/original_iba_parity_run
+```
+
+In this configuration the report's HYBRID label means IBA-only: IGA is
+disabled. The [parity plan and verification](docs/original_iba_parity_plan.md)
+records the regression coverage and development proof. This is the control
+for a subsequent genetic-refinement experiment.
+The [shared parity report](results/optimizer_study/original_iba_parity/report.html)
+shows twelve identical method pairs on four development matrices at 10,000
+evaluations and adds 46 parity regression cases.
+
+The original-IBA genetic-refinement study compares IGA disabled against the
+same bat settings with IGA enabled, using a common bounded inertia horizon.
+A third arm measures the effect of using the enabled hybrid's reachable
+horizon. Independent phase controls match both actual work and the full
+run's bat clock. The study uses development cases and does not tune parameters:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.study_original_iba_refinement --output results/optimizer_study/original_iba_refinement_rerun
+.\.venv\Scripts\python.exe -m scripts.study_original_iba_refinement --report-only --output results/optimizer_study/original_iba_refinement_rerun
+```
+
+[Shared refinement report](results/optimizer_study/original_iba_refinement/report.html)
+and [implementation plan](docs/original_iba_refinement_plan.md).
+The 84-trial study finds no advantage from this IGA bundle: common-clock
+mean cost is 0.12% higher on synthetic cases and 0.69% higher on CDC15.
+The small development effects establish neither superiority nor equivalence.
+The study includes regression tests for frozen-report validation.
+
+The add/remove mutation study compares the same hybrid with a 25% per-child
+chance of adding or dropping one gene or condition. It uses the same four
+development matrices and 10,000-evaluation budget. The edit produced more
+novel candidates, while mean cost rose 0.04% on the synthetic matrices and
+0.29% on CDC15 relative to permutation mutation.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.study_original_iba_refinement --comparison support_edit --output results/optimizer_study/original_iba_novelty_rerun
+.\.venv\Scripts\python.exe -m scripts.study_original_iba_refinement --report-only --output results/optimizer_study/original_iba_novelty_rerun
+```
+
+[Add/remove mutation results and shared plots](results/optimizer_study/original_iba_novelty/report.html)
+
+The bat mutation scaling study compares the selected hybrid at fixed `2/52`
+and `1/(genes + conditions)`, with original IBA as an equal-budget reference.
+It uses the saved development-selected configuration and records actual
+mutation gates and bit changes before repair.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.study_hybrid_mutation_scaling --output results/optimizer_study/hybrid_mutation_scaling_rerun
+.\.venv\Scripts\python.exe -m scripts.study_hybrid_mutation_scaling --report-only --output results/optimizer_study/hybrid_mutation_scaling_rerun
+```
+
+[Bat mutation scaling results and shared plots](results/optimizer_study/hybrid_mutation_scaling/report.html)
+
+The scaled hybrid IGA ablation uses those saved hybrid and original IBA
+runs. It adds a full-budget bat-only run and an exact matched-work bat-only
+run for each case. The report includes a separate CDC15 seed-29 trajectory.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.study_scaled_hybrid_ablation --output results/optimizer_study/scaled_hybrid_ablation_rerun
+.\.venv\Scripts\python.exe -m scripts.study_scaled_hybrid_ablation --report-only --output results/optimizer_study/scaled_hybrid_ablation_rerun
+```
+
+[Scaled hybrid IGA ablation](results/optimizer_study/scaled_hybrid_ablation/report.html)
+
+Fresh validation compares the scaled bat-only candidate with original IBA
+on eight new synthetic matrices and two GEO yeast studies. Prepare the
+public data first using the commands in the dataset notes.
+[Dataset notes](data/README.md) · [Frozen validation protocol](docs/scaled_iba_validation_plan.md)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.validate_scaled_iba --output results/optimizer_study/scaled_iba_validation_rerun
+.\.venv\Scripts\python.exe -m scripts.validate_scaled_iba --report-only --output results/optimizer_study/scaled_iba_validation_rerun
+```
+
+[Fresh validation results, convergence and heatmaps](results/optimizer_study/scaled_iba_validation/report.html)
+
+The KEGG step uses the saved biological biclusters and a cached KEGG `sce`
+snapshot. It tests 416 pathway overlaps across 16 gene sets using the
+eligible matrix backgrounds and global Benjamini–Yekutieli adjustment.
+The data notes document the four source responses and their acquisition.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.analyze_kegg --output results/optimizer_study/kegg_validation
+```
+
+[KEGG results and shared plots](results/optimizer_study/kegg_validation/report.html) · [Chapter 4.5 draft](docs/kegg_enrichment_results.md)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.final_optimizer_benchmark --output results/optimizer_study/final_rerun
+.\.venv\Scripts\python.exe -m scripts.final_optimizer_benchmark --report-only --output results/optimizer_study/final_rerun
+```
+
+The [Chapter 3/4 summary](docs/optimizer_final_summary.md) maps paper mechanisms
+to the executed variants and lists the numerical tables, identifiers and
+timing artifacts.
+
+Run the training-selected hybrid with 16 candidates and 10,000 evaluations per seed.
+
+```powershell
+.\.venv\Scripts\python.exe -m iga_iba run --config configs/hybrid_tuned.toml
+```
+
+The search varied 17 numeric parameters across 162 configurations and selected
+population size 16 on training cost. The full-budget comparison on four held-out
+synthetic matrices is in the [tuning report](results/hybrid_tuning/tuning_report.md).
+To reproduce the search, run the tuner into a fresh directory.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.tune_hybrid --workers 6 --output results/hybrid_tuning_rerun
+```
+
+The [IGA phase ablation](results/hybrid_iga_ablation/report.html) compares the
+tuned hybrid with its IGA phase disabled. It includes matched synthetic runs,
+phase-level duplicate counts, and a Spellman CDC15 yeast pilot. The source and
+sampling recipe are in [the dataset notes](data/README.md).
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.hybrid_ablation --output results/ablation_rerun
+```
 
 Regenerate figures and the report from saved data without running an optimizer:
 

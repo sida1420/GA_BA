@@ -1,7 +1,8 @@
 """Common optimizer contract for baseline and proposed methods."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from time import perf_counter
 
@@ -13,6 +14,32 @@ from iga_iba.objectives import objective_settings, score_bicluster
 from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult, ProgressRecord
 
 Mask = NDArray[np.bool_]
+
+
+def logistic_masks(size: int, length: int, rng: np.random.Generator) -> Iterator[Mask]:
+    """Eq. (12), threshold .5, zero burn-in, bounded reseeding of degenerate orbits."""
+    coordinates = np.empty(length)
+    observed: list[set[float]] = [set() for _ in range(length)]
+    for row in range(size):
+        for index in range(length):
+            value = (
+                float(rng.random())
+                if row == 0
+                else float(4 * coordinates[index] * (1 - coordinates[index]))
+            )
+            if not 0 < value < 1 or value == 0.5 or value in observed[index]:
+                observed[index].clear()
+                for _ in range(31 if row == 0 else 32):
+                    value = float(rng.random())
+                    if 0 < value < 1 and value != 0.5:
+                        break
+                else:
+                    raise ValueError(
+                        "Logistic initialization exhausted coordinate reseeding attempts"
+                    )
+            observed[index].add(value)
+            coordinates[index] = value
+        yield coordinates >= 0.5
 
 
 @dataclass
@@ -29,13 +56,26 @@ class SearchContext:
         self.started = perf_counter()
         self.dimensions = dict(zip(("n_genes", "n_conditions"), data.values.shape, strict=True))
         self.evaluations = 0
+        self._evaluation_limit = cfg["max_evaluations"]
         self.best_mask: Mask | None = None
         self.best_score: ObjectiveScore | None = None
         self.history: list[ProgressRecord] = []
 
     @property
     def remaining(self) -> int:
-        return self.cfg["max_evaluations"] - self.evaluations
+        return self._evaluation_limit - self.evaluations
+
+    @contextmanager
+    def limit_evaluations(self, end: int):
+        """Share the evaluator across phases with a temporary absolute cap."""
+        previous = self._evaluation_limit
+        if not self.evaluations < end <= previous:
+            raise ValueError("Phase must fit inside the remaining evaluation budget")
+        self._evaluation_limit = end
+        try:
+            yield
+        finally:
+            self._evaluation_limit = previous
 
     def evaluate(self, mask: Mask) -> tuple[Mask, ObjectiveScore]:
         if self.remaining <= 0:

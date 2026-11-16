@@ -11,7 +11,10 @@ from iga_iba.config import validate_ba_settings, validate_nonnegative_number, va
 from iga_iba.data import validate_expression
 from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult
 
-from .base import Optimizer, Population, SearchContext, seeded_rng
+from .base import Mask, Optimizer, Population, SearchContext, logistic_masks, seeded_rng
+
+ProposalMutation = Callable[[Mask, np.random.Generator], Mask]
+GuidedMutation = Callable[[Mask, Mask, np.random.Generator], Mask]
 
 
 def _validate_mask(mask: NDArray[np.bool_]) -> None:
@@ -116,17 +119,25 @@ def _run_bat_search(
     algorithm: str,
     variant: str,
     inertia_for_sweep: Callable[[int, int], float] | None = None,
-    mutate_proposal: Callable[[NDArray[np.bool_], np.random.Generator], NDArray[np.bool_]]
-    | None = None,
+    mutate_proposal: ProposalMutation | None = None,
+    mutate_guided: GuidedMutation | None = None,
 ) -> OptimizationResult:
     """Run the counted bat search with optional IBA operators."""
 
     context = SearchContext(data, cfg, seeded_rng(seed))
-    population = context.initialize()
     size = cfg["population_size"]
-    state = make_bat_state(size, sum(data.values.shape), loudness_initial=cfg["loudness_initial"])
+    length = sum(data.values.shape)
+    masks = (
+        logistic_masks(size, length, context.rng)
+        if cfg.get("initialization") == "logistic"
+        else None
+    )
+    population = context.initialize(masks)
+    state = make_bat_state(size, length, loudness_initial=cfg["loudness_initial"])
     context.checkpoint(population)
     total_sweeps = min(cfg["max_generations"], (context.remaining + size - 1) // size)
+    if total_sweeps > cfg.get("inertia_horizon", total_sweeps):
+        raise ValueError("IBA inertia_horizon is shorter than the reachable sweep count")
     for generation in range(1, total_sweeps + 1):
         bat_step(
             population,
@@ -137,6 +148,7 @@ def _run_bat_search(
             total_sweeps=total_sweeps,
             inertia_for_sweep=inertia_for_sweep,
             mutate_proposal=mutate_proposal,
+            mutate_guided=mutate_guided,
         )
         context.checkpoint(population)
     return context.result(seed=seed, algorithm=algorithm, variant=variant)
@@ -147,6 +159,18 @@ class BatState:
     velocities: NDArray[np.float64]
     loudness: NDArray[np.float64]
     pulse_rates: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class BatDecision:
+    accepted: bool
+    valid: bool
+    current_gate: bool
+    guide_gate: bool
+    accepted_improvement: bool
+    cost_gain: float
+    archive_improved: bool
+    guide_changed: bool
 
 
 def make_bat_state(size: int, length: int, *, loudness_initial: float) -> BatState:
@@ -166,17 +190,27 @@ def bat_step(
     sweep: int,
     total_sweeps: int,
     inertia_for_sweep: Callable[[int, int], float] | None = None,
-    mutate_proposal: Callable[[NDArray[np.bool_], np.random.Generator], NDArray[np.bool_]]
-    | None = None,
+    mutate_proposal: ProposalMutation | None = None,
+    mutate_guided: GuidedMutation | None = None,
+    observe: Callable[[BatDecision], None] | None = None,
 ) -> None:
     """One sequential bat sweep, retaining velocities even when proposals are rejected."""
     positions, scores, rng = population.masks, population.scores, context.rng
     weight = 1.0 if inertia_for_sweep is None else inertia_for_sweep(sweep, total_sweeps)
     mean_loudness = float(state.loudness.mean())
+    frozen = cfg.get("guide_update", "immediate") == "end_of_sweep"
+    acceptance = cfg.get("acceptance", "current_bat")
+    start_mask, start_score = context.best_mask, context.best_score
+    if frozen and start_mask is None:
+        start_mask = positions[0].copy()
+    previous_guide = start_score
     for index in range(len(positions)):
         if not context.remaining:
             break
-        guidance = (context.best_mask if context.best_mask is not None else positions[0]).copy()
+        archive_before = context.best_score
+        guide_score = start_score if frozen else archive_before
+        guide_mask = start_mask if frozen else context.best_mask
+        guidance = (positions[0] if guide_mask is None else guide_mask).copy()
         frequency = (
             cfg["frequency_min"] + (cfg["frequency_max"] - cfg["frequency_min"]) * rng.random()
         )
@@ -188,18 +222,52 @@ def bat_step(
             frequency=frequency,
             velocity_limit=cfg["velocity_limit"],
         )
-        if rng.random() > state.pulse_rates[index]:
+        if cfg["local_search"] == "best_sparse_flip" and rng.random() > state.pulse_rates[index]:
             candidate = propose_local(guidance, rng, mean_loudness=mean_loudness)
-        if mutate_proposal is not None:
+        if mutate_guided is not None:
+            candidate = mutate_guided(candidate, guidance, rng)
+        elif mutate_proposal is not None:
             candidate = mutate_proposal(candidate, rng)
         candidate, score = context.evaluate(candidate)
-        draw = rng.random()
-        if accept_candidate(scores[index], score, loudness=float(state.loudness[index]), draw=draw):
+        current = scores[index]
+        threshold = guide_score if guide_score is not None else current
+        loudness = float(state.loudness[index])
+        gated = acceptance != "valid_replace"
+        draw = rng.random() if gated else 1.0
+        accepted = (
+            accept_candidate(
+                threshold if acceptance == "global_best" else current,
+                score,
+                loudness=loudness,
+                draw=draw,
+            )
+            if gated
+            else score.valid
+        )
+        if accepted:
             positions[index], scores[index] = candidate.copy(), score
+        if accepted and gated:
             state.loudness[index], state.pulse_rates[index] = update_acoustics(
-                float(state.loudness[index]),
+                loudness,
                 alpha=cfg["alpha"],
                 pulse_rate_max=cfg["pulse_rate_max"],
                 gamma=cfg["gamma"],
                 generation=sweep,
             )
+        if observe is not None:
+            improves = score.valid and (not current.valid or score.cost < current.cost)
+            observe(
+                BatDecision(
+                    accepted=accepted,
+                    valid=score.valid,
+                    current_gate=improves and draw < loudness,
+                    guide_gate=score.valid
+                    and (not threshold.valid or score.cost < threshold.cost)
+                    and draw < loudness,
+                    accepted_improvement=accepted and improves,
+                    cost_gain=current.cost - score.cost if accepted and current.valid else 0.0,
+                    archive_improved=archive_before is not context.best_score,
+                    guide_changed=previous_guide is not guide_score,
+                )
+            )
+            previous_guide = guide_score

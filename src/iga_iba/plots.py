@@ -83,6 +83,7 @@ def plot_heatmap(
     *,
     formats: Sequence[str] = ("png", "svg"),
     dpi: int = 150,
+    label: str | None = None,
 ) -> list[Path]:
     _compatible([result])
     if dataset_fingerprint(data) != result.metadata["dataset_fingerprint"]:
@@ -115,7 +116,7 @@ def plot_heatmap(
     ax.set(
         xlabel="Conditions",
         ylabel="Genes",
-        title=f"{result.metadata['algorithm'].upper()} | seed {result.metadata['seed']} | "
+        title=f"{label or result.metadata['algorithm'].upper()} | seed {result.metadata['seed']} | "
         f"{len(bic.rows)} genes x {len(bic.columns)} conditions",
     )
     fig.supxlabel(
