@@ -24,7 +24,13 @@ def apply_genetic_handoff(
     policy: str,
     loudness_initial: float,
 ) -> tuple[Population, BatState]:
-    """Choose which positions and bat state survive the genetic generation."""
+    """Apply the legacy hybrid's policy for moving from IGA back to IBA.
+
+    ``retain_bat_population`` keeps the pre-IGA bats and their state.
+    ``retain_slots`` uses the genetic population and keeps state by slot.
+    ``retain_survivors_reset_new`` moves state with each copied survivor
+    and gives evaluated children fresh state.
+    """
     if policy == "retain_bat_population":
         return population, state
     if policy == "retain_survivors_reset_new":
@@ -43,9 +49,16 @@ def apply_genetic_handoff(
 
 
 class HybridIGAIBA(Optimizer):
-    """One RNG, archive, evaluator and population, alternating bat and genetic phases."""
+    """Entry point for the cooperative and legacy alternating hybrids."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        """Run the configured hybrid schedule and return its best valid bicluster.
+
+        Dispatch the cooperative schedule to the two-population optimizer.
+        Legacy schedules share one evaluator, random stream, and best archive.
+        Each planned phase limits evaluations, runs a bat sweep or genetic
+        generation, and records the actual work before the next phase.
+        """
         if self.config.get("schedule") == "cooperative":
             from .cooperative import CooperativeIGAIBA
 
@@ -87,6 +100,7 @@ class HybridIGAIBA(Optimizer):
         for event in events:
             phase, cycle = event["phase"], event["cycle"]
             before = context.evaluations
+            # The event gives the absolute count at which this phase must stop.
             with context.limit_evaluations(event["end"]):
                 if phase == 1:
                     sweep += 1
@@ -111,6 +125,7 @@ class HybridIGAIBA(Optimizer):
                         archive=archive,
                         observe_mating=observe_mating,
                     )
+                    # Record what IGA produced even when the policy keeps the old bats.
                     checkpoint_population = generation.population
                     if cfg["iba_enabled"]:
                         population, state = apply_genetic_handoff(

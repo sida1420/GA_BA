@@ -4,6 +4,7 @@ Each run directory contains the effective config, saved matrix and IDs, run mani
 
 | Directory | Contents |
 | --- | --- |
+| [Five-algorithm comparison](five_algorithm_comparison/report.html) | GA, BA, IGA, IBA, and cooperative IGA–IBA across four matrices and three seeds. [Per-matrix CSV](five_algorithm_comparison/comparison.csv) |
 | [cooperative_hybrid/](cooperative_hybrid/) | Development and archived confirmation of cooperative IGA–IBA. |
 | [optimizer_simplification/](optimizer_simplification/) | Baseline snapshots, deterministic replays, test logs, and line audit evidence. |
 | [optimizer_study/](optimizer_study/) | Earlier variants, holdout comparisons, and ablation runs. |

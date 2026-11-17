@@ -43,7 +43,12 @@ def _validate_velocity(velocity: NDArray[np.float64]) -> None:
 
 
 def transfer_probability(velocity: NDArray[np.float64]) -> NDArray[np.float64]:
-    """V-shaped arctangent transfer, evaluated without multiplying huge velocities."""
+    """Convert each velocity to a bit flip probability using its magnitude.
+
+    Zero velocity gives zero chance of flipping. Larger magnitudes push the
+    probability toward one. ``arctan2`` avoids multiplying large velocities
+    by a constant before computing the same arctangent.
+    """
     _validate_velocity(velocity)
     return (2 / np.pi) * np.abs(np.arctan2(velocity, 2 / np.pi))
 
@@ -57,6 +62,12 @@ def propose_global(
     frequency: float,
     velocity_limit: float,
 ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
+    """Build a global proposal and return it with the updated velocity.
+
+    The caller applies inertia to the previous velocity. Add the signed
+    difference between current and guide bits, scaled by frequency, then
+    clip the velocity. Use it to sample which current bits to flip.
+    """
     _validate_mask(mask)
     _validate_mask(best)
     _validate_velocity(velocity)
@@ -79,7 +90,11 @@ def propose_global(
 def propose_local(
     best: NDArray[np.bool_], rng: np.random.Generator, *, mean_loudness: float
 ) -> NDArray[np.bool_]:
-    """Sparse binary neighborhood replacing the continuous BA local random walk."""
+    """Sample a nearby mask by flipping guide bits independently.
+
+    Each bit flips with probability ``mean_loudness / mask_length``, so the
+    expected number of edits is the mean loudness. Zero flips is possible.
+    """
     _validate_mask(best)
     mean_loudness = validate_probability(mean_loudness)
     return best ^ (rng.random(best.size) < mean_loudness / best.size)
@@ -88,6 +103,11 @@ def propose_local(
 def accept_candidate(
     current: ObjectiveScore, candidate: ObjectiveScore, *, loudness: float, draw: float
 ) -> bool:
+    """Accept a valid improvement when the random draw is below loudness.
+
+    The caller supplies the current bat or the saved guide as the reference.
+    Any valid score improves an invalid reference. Equal costs do not pass.
+    """
     loudness, draw = validate_probability(loudness), validate_probability(draw)
     for evaluated in (current, candidate):
         if evaluated.valid:
@@ -100,6 +120,11 @@ def accept_candidate(
 def update_acoustics(
     loudness: float, *, alpha: float, pulse_rate_max: float, gamma: float, generation: int
 ) -> tuple[float, float]:
+    """Return the new loudness and pulse rate after gated acceptance.
+
+    Loudness is multiplied by ``alpha``. Pulse rate follows the one-based
+    sweep number and approaches ``pulse_rate_max`` at a rate set by ``gamma``.
+    """
     loudness = validate_probability(loudness)
     alpha, pulse_rate_max = validate_probability(alpha), validate_probability(pulse_rate_max)
     gamma = validate_nonnegative_number(gamma, name="BA gamma", positive=True)
@@ -121,7 +146,11 @@ def _validate_sweep(sweep: int, total_sweeps: int) -> None:
 def inertia_weight(
     sweep: int, total_sweeps: int, *, inertia_max: float, inertia_min: float
 ) -> float:
-    """Return the bounded arctangent weight for a one-based sweep."""
+    """Decay the velocity multiplier from ``inertia_max`` to ``inertia_min``.
+
+    Normalize the arctangent so the first and last reachable sweeps hit the
+    requested bounds. A one-sweep search uses the initial weight.
+    """
     _validate_sweep(sweep, total_sweeps)
     lower, upper = validate_inertia_bounds(inertia_min, inertia_max)
     if sweep == 1:
@@ -135,13 +164,18 @@ def inertia_weight(
 def paper_inertia_weight(
     sweep: int, total_sweeps: int, *, inertia_max: float, inertia_min: float
 ) -> float:
-    """Printed Eq. (2), without normalizing arctan; bounds name parameters only."""
+    """Evaluate the paper's Eq. (2) using a one-based sweep number.
+
+    The unnormalized arctangent uses both named parameters to set the scale.
+    It can produce a weight below ``inertia_min`` near the end.
+    """
     _validate_sweep(sweep, total_sweeps)
     lower, upper = validate_inertia_bounds(inertia_min, inertia_max)
     return upper - (upper - lower) * math.atan(4 * (sweep / total_sweeps))
 
 
 def _sweep_inertia(cfg: Mapping[str, object], sweep: int, total_sweeps: int) -> float:
+    """Pick the velocity multiplier and the time scale for this sweep."""
     schedule = cfg.get("inertia_schedule", "fixed")
     if schedule == "fixed":
         return 1.0
@@ -159,7 +193,12 @@ def _sweep_inertia(cfg: Mapping[str, object], sweep: int, total_sweeps: int) -> 
 def best_guided_mutation(
     mask: Mask, best: Mask, rng: np.random.Generator, *, probability: float
 ) -> Mask:
-    """Eq. (4): flip proposal bits with probability pm, otherwise copy best bits."""
+    """Build a mask using the guide as the default at each coordinate.
+
+    For each bit selected by the mutation draw, use the opposite of the
+    proposal bit. This is Eq. (4)'s guide-based rule, so a probability of
+    zero copies the guide rather than leaving the proposal intact.
+    """
     probability = validate_probability(probability)
     return np.where(rng.random(mask.shape) < probability, ~mask, best)
 
@@ -172,6 +211,12 @@ class BA(Optimizer):
     """
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        """Validate input and run the baseline binary bat search.
+
+        The shared loop uses a fixed velocity multiplier for BA. Each sweep
+        proposes and scores candidates, then tests which bats can move.
+        The result is the lowest valid cost evaluated during the run.
+        """
         validate_expression(data)
         cfg = validate_ba_settings(self.config, data.values.shape)
         return _run_bat_search(data, seed=seed, cfg=cfg, algorithm="ba", variant="binary_v_atan_v1")
@@ -185,7 +230,13 @@ def _run_bat_search(
     algorithm: str,
     variant: str,
 ) -> OptimizationResult:
-    """Run the standalone bat search through its configured stopping rules."""
+    """Initialize the bats and run successive sweeps under the configured limits.
+
+    Count the sweeps reachable after initialization, including a partial
+    last sweep. The bounded inertia schedule uses that count by default.
+    Record each sweep at its actual evaluation count. Only a full sweep
+    can advance the stagnation tracker.
+    """
 
     context = SearchContext(data, cfg, seeded_rng(seed))
     size = cfg["population_size"]
@@ -231,6 +282,8 @@ def _run_bat_search(
 
 @dataclass
 class BatState:
+    """Store one velocity vector, loudness, and pulse rate per bat slot."""
+
     velocities: NDArray[np.float64]
     loudness: NDArray[np.float64]
     pulse_rates: NDArray[np.float64]
@@ -238,6 +291,8 @@ class BatState:
 
 @dataclass(frozen=True)
 class BatDecision:
+    """Optional diagnostic record for a proposal's acceptance and archive effects."""
+
     accepted: bool
     valid: bool
     current_gate: bool
@@ -249,6 +304,7 @@ class BatDecision:
 
 
 def make_bat_state(size: int, length: int, *, loudness_initial: float) -> BatState:
+    """Give each initial bat zero velocity and pulse rate and the same loudness."""
     return BatState(
         np.zeros((size, length), dtype=np.float64),
         np.full(size, loudness_initial, dtype=np.float64),
@@ -266,7 +322,14 @@ def bat_step(
     total_sweeps: int,
     observe: Callable[[BatDecision], None] | None = None,
 ) -> None:
-    """One sequential bat sweep, retaining velocities even when proposals are rejected."""
+    """Advance the bats in order, scoring at most one proposal per slot.
+
+    For each bat, form a global move, optionally choose a local move, apply
+    mutation, and send the resulting mask to the shared evaluator. Update
+    velocity even if the proposal is rejected. A valid proposal can improve
+    the archive before the separate acceptance test updates the bat's slot.
+    Stop early if the evaluator has no room for the next proposal.
+    """
     positions, scores, rng = population.masks, population.scores, context.rng
     weight = _sweep_inertia(cfg, sweep, total_sweeps)
     mutation_rate = cfg.get("mutation_probability", 0.0)
@@ -282,6 +345,7 @@ def bat_step(
     for index in range(len(positions)):
         if not context.remaining:
             break
+        # Save the guide before scoring because this proposal may replace it.
         archive_before = context.best_score
         guide_score = start_score if frozen else archive_before
         guide_mask = start_mask if frozen else context.best_mask
@@ -297,6 +361,7 @@ def bat_step(
             frequency=frequency,
             velocity_limit=cfg["velocity_limit"],
         )
+        # A local move replaces the proposed position while retaining the new velocity.
         if cfg["local_search"] == "best_sparse_flip" and rng.random() > state.pulse_rates[index]:
             candidate = propose_local(guidance, rng, mean_loudness=mean_loudness)
         if guided_mutation:
@@ -304,6 +369,7 @@ def bat_step(
         elif mutation_rate > 0:
             candidate = bit_flip_mutation(candidate, rng, probability=mutation_rate)
         candidate, score = context.evaluate(candidate)
+        # Acceptance uses the old slot score or pre-evaluation guide, depending on policy.
         current = scores[index]
         threshold = guide_score if guide_score is not None else current
         loudness = float(state.loudness[index])

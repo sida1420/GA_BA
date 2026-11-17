@@ -25,6 +25,11 @@ Mating = Callable[[], tuple[tuple[Mask, Mask], tuple[float, float]]]
 
 
 def tournament_select(costs: Sequence[float | None], rng: np.random.Generator, *, size: int) -> int:
+    """Sample distinct candidates and return the index with the lowest cost.
+
+    An invalid cost (``None``) ranks last. The smaller index breaks ties
+    among the sampled candidates.
+    """
     if isinstance(size, bool) or not isinstance(size, int) or not 2 <= size <= len(costs):
         raise ValueError("Tournament size must be between two and population size")
     competitors = rng.choice(len(costs), size=size, replace=False)
@@ -34,6 +39,7 @@ def tournament_select(costs: Sequence[float | None], rng: np.random.Generator, *
 def one_point_crossover(
     a: Mask, b: Mask, rng: np.random.Generator, *, probability: float
 ) -> tuple[Mask, Mask]:
+    """Copy both parents and optionally swap their tails at one interior cut."""
     probability = validate_probability(probability)
     if a.ndim != 1 or a.shape != b.shape or len(a) < 2 or a.dtype != bool or b.dtype != bool:
         raise ValueError("Crossover requires equally sized Boolean vectors")
@@ -45,6 +51,7 @@ def one_point_crossover(
 
 
 def bit_flip_mutation(mask: Mask, rng: np.random.Generator, *, probability: float) -> Mask:
+    """Return a new mask with each bit independently flipped at the given rate."""
     probability = validate_probability(probability)
     return mask ^ (rng.random(mask.shape) < probability)
 
@@ -54,7 +61,12 @@ def population_utilities(
     *,
     mapping: str = "linear",
 ) -> tuple[tuple[float | None, ...], float | None]:
-    """Normalize valid costs to higher-is-better utilities, leaving invalid costs absent."""
+    """Return a higher-is-better utility per candidate and the valid mean.
+
+    Linear scaling puts the lowest cost at one and the highest at zero.
+    Inverse-cost scaling uses ``(1 + best_cost) / (1 + cost)``. Invalid
+    candidates stay ``None`` and are excluded from the mean.
+    """
     valid = [cost for cost in costs if cost is not None]
     if not valid:
         return (None,) * len(costs), None
@@ -81,7 +93,12 @@ def adaptive_rate(
     at_mean: float,
     below_mean: float,
 ) -> float:
-    """Use the base rate below the mean, and taper toward the floor for stronger candidates."""
+    """Interpolate the operator rate from ``at_mean`` to ``floor`` at utility one.
+
+    Use ``below_mean`` for a weaker or invalid candidate and when fitness
+    is flat. This avoids division by zero for a flat population and gives
+    stronger candidates smaller changes when the configured floor is lower.
+    """
     if utility is None or mean_utility is None or mean_utility == 1 or utility < mean_utility:
         return below_mean
     fraction = min(1.0, max(0.0, (1 - utility) / (1 - mean_utility)))
@@ -91,7 +108,11 @@ def adaptive_rate(
 def roulette_select(
     utilities: Sequence[float | None], rng: np.random.Generator, *, offset: float = 1.0
 ) -> int:
-    """Sample by utility, using a uniform fallback when there are no valid costs."""
+    """Sample a parent index in proportion to its utility plus ``offset``.
+
+    Invalid candidates have zero weight. If every weight is zero, sample
+    uniformly from all positions so the generation can continue.
+    """
     if not len(utilities):
         raise ValueError("Roulette selection requires a nonempty population")
     weights = np.array([0.0 if utility is None else offset + utility for utility in utilities])
@@ -102,6 +123,7 @@ def roulette_select(
 def two_point_crossover(
     a: Mask, b: Mask, rng: np.random.Generator, *, probability: float
 ) -> tuple[Mask, Mask]:
+    """Copy both parents and optionally exchange the segment between two cuts."""
     probability = validate_probability(probability)
     if (
         not isinstance(a, np.ndarray)
@@ -131,6 +153,13 @@ def _prepare_mating(
     archive: tuple[Mask, float] | None = None,
     observe_mating: Callable[[str], None] | None = None,
 ) -> Mating:
+    """Prepare a function that returns two children and their mutation rates.
+
+    Reuse the starting population's scores for the whole generation. In
+    ordinary mating, the better parent sets the adaptive crossover rate
+    and each parent sets its own child's mutation rate. An optional saved
+    best solution enables the legacy archive-based mating rule.
+    """
     adaptive_crossover = cfg.get("adaptive_crossover", False)
     adaptive_mutation = cfg.get("adaptive_mutation", False)
     roulette = cfg.get("selection", "tournament") == "roulette"
@@ -217,6 +246,11 @@ def _prepare_archive_mating(
     crossover,
     observe,
 ) -> Mating:
+    """Pair the saved best mask with a different eligible population member.
+
+    Select the donor by roulette weight and force crossover. Copy the best
+    mask for mutation alone if no donor is available.
+    """
     donors = [
         index
         for index, mask in enumerate(population)
@@ -254,7 +288,11 @@ def support_edit(
     min_rows: int,
     min_columns: int,
 ) -> Mask:
-    """Repair first, then flip one eligible bit in an equally sampled segment."""
+    """Repair the mask, then add or remove one gene or condition.
+
+    Randomly choose which segment to try first. Allow removal only when its
+    selected count exceeds the minimum. Try the other segment if needed.
+    """
     child = repair(
         mask,
         n_genes=n_genes,
@@ -278,7 +316,12 @@ def support_edit(
 def permutation_mutation(
     mask: Mask, rng: np.random.Generator, probability: float, *, kind: str = "swap_insertion"
 ) -> Mask:
-    """Fig. 3: gate once per offspring, then swap or move one bit to a new index."""
+    """Apply one optional swap or insertion to a copy of the offspring mask.
+
+    Draw once per child. A swap exchanges two bits, while insertion moves
+    one bit and shifts intervening positions. Both preserve the total number
+    of selected bits. The evaluator then repairs each segment if needed.
+    """
     probability = validate_probability(probability)
     if kind not in ("swap", "insertion", "swap_insertion"):
         raise ValueError("Unsupported permutation mutation")
@@ -298,6 +341,12 @@ def permutation_mutation(
 
 @dataclass
 class GeneticStepResult:
+    """Hold the next generation and the source slot for each copied survivor.
+
+    A source of ``None`` marks an evaluated child. Legacy hybrids use these
+    indices to decide which bat state follows a surviving mask.
+    """
+
     population: Population
     source_indices: tuple[int | None, ...]
 
@@ -310,7 +359,12 @@ def genetic_step(
     archive: tuple[Mask, float] | None = None,
     observe_mating: Callable[[str], None] | None = None,
 ) -> GeneticStepResult:
-    """Score only admitted children and retain the old slots of copied survivors."""
+    """Build the next generation while keeping elites and their saved scores.
+
+    Select parents, cross their masks, mutate each admitted child, and
+    evaluate it once. If the available evaluations run out mid-generation,
+    fill unused slots with ranked copies from the previous population.
+    """
     masks, scores, rng = population.masks, population.scores, context.rng
     size = len(masks)
     costs = [score.cost for score in scores]
@@ -320,6 +374,7 @@ def genetic_step(
     new_scores = [scores[i] for i in elites]
     sources: list[int | None] = list(elites)
     mate = _prepare_mating(cfg, masks, costs, rng, archive=archive, observe_mating=observe_mating)
+    # Crossover returns a pair, but only children with a slot are mutated and scored.
     admitted = min(size - len(elites), context.remaining)
     mutation = cfg.get("mutation", "bit_flip")
     edit_probability = cfg.get("support_edit_probability", 0.0)
@@ -327,6 +382,7 @@ def genetic_step(
         children, rates = mate()
         slots_left = admitted - pair_start
         for child, rate in zip(children[:slots_left], rates[:slots_left], strict=True):
+            # The optional support edit replaces the ordinary mutation for this child.
             if edit_probability > 0 and rng.random() < edit_probability:
                 child = support_edit(
                     child,
@@ -358,7 +414,13 @@ def _run_genetic_search(
     algorithm: str,
     variant: str | None = None,
 ) -> OptimizationResult:
-    """Run the counted genetic search through its configured stopping rules."""
+    """Initialize and evolve the population under the configured limits.
+
+    Save a checkpoint after initialization and after each generation. When
+    enabled, the stagnation rule checks the best-ever score after full
+    generations. A partial last generation still contributes its evaluations
+    and can improve the returned solution.
+    """
     context = SearchContext(data, cfg, seeded_rng(seed))
     masks = (
         logistic_masks(cfg["population_size"], sum(data.values.shape), context.rng)
@@ -392,9 +454,15 @@ def _run_genetic_search(
 
 
 class IGA(Optimizer):
-    """Project variant with fitness-dependent crossover and bit-flip rates."""
+    """Genetic optimizer with configurable fitness-dependent operator rates."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        """Validate IGA settings and run the shared genetic search.
+
+        The enabled adaptive operators use parent scores to adjust their
+        probabilities. The shared loop handles elitism, evaluation limits,
+        and the best solution returned at the end.
+        """
         validate_expression(data)
         cfg = validate_iga_settings(self.config, data.values.shape)
         return _run_genetic_search(

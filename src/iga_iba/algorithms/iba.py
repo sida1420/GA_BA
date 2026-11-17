@@ -14,6 +14,12 @@ class IBA(Optimizer):
     """Binary BA with independently configurable inertia and mutation."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        """Run the shared bat search with IBA's inertia and mutation settings.
+
+        Inertia controls how much previous velocity carries into a sweep.
+        Mutation edits the selected proposal before repair and scoring. The
+        shared loop handles acceptance, checkpoints, and stopping.
+        """
         validate_expression(data)
         cfg = validate_iba_settings(self.config, data.values.shape)
         return _run_bat_search(

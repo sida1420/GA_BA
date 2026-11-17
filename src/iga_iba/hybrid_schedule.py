@@ -15,6 +15,8 @@ def _event(phase: int, cycle: int, start: int, end: int, reason: str) -> dict:
 
 @dataclass(frozen=True)
 class FixedHybridSchedule:
+    """Keep the phase order, total evaluation endpoint, and bat clock."""
+
     phases: tuple[tuple[int, int], ...]
     population_size: int
     terminal: int
@@ -23,6 +25,11 @@ class FixedHybridSchedule:
     variant: str
 
     def events(self, best_cost: BestCost | None = None):
+        """Yield initialization and each phase's absolute evaluation bounds.
+
+        Repeat the configured phase order and shorten the last phase if
+        the evaluation limit falls inside it. Fixed schedules need no scores.
+        """
         start = self.population_size
         yield _event(0, 0, 0, start, "initialization")
         cycle = 0
@@ -37,7 +44,12 @@ class FixedHybridSchedule:
 
 
 def fixed_hybrid_schedule(cfg: Mapping[str, object]) -> FixedHybridSchedule:
-    """Plan phase boundaries and the bat clock without relying on elapsed cycles."""
+    """Count the work reachable under the evaluation and cycle limits.
+
+    A bat sweep costs one evaluation per bat. A genetic generation costs
+    one per non-elite slot. The bat clock counts its own sweeps so genetic
+    work does not advance the inertia schedule.
+    """
     size, cap = cfg["population_size"], cfg["max_evaluations"]
     ratio = cfg.get("bat_sweeps_per_iga", 1)
     bat_count = ratio if cfg["iba_enabled"] else 0
@@ -71,6 +83,8 @@ def fixed_hybrid_schedule(cfg: Mapping[str, object]) -> FixedHybridSchedule:
 
 @dataclass(frozen=True)
 class StagnationHybridSchedule:
+    """Keep the legacy schedule's genetic allocation and stall settings."""
+
     population_size: int
     terminal: int
     bat_sweeps: int
@@ -83,6 +97,12 @@ class StagnationHybridSchedule:
     variant = STAGNATION_HYBRID
 
     def events(self, best_cost: BestCost):
+        """Choose each phase after reading the preceding phase's best cost.
+
+        Run a genetic burst when bat search stalls and cooldown allows it.
+        Reserve enough evaluations to finish the minimum genetic allocation
+        and enforce the maximum. Yield exact phase bounds for the evaluator.
+        """
         start = self.population_size
         yield _event(0, 0, 0, start, "initialization")
         previous = best_cost()
@@ -124,6 +144,7 @@ class StagnationHybridSchedule:
 def plan_hybrid_schedule(
     cfg: Mapping[str, object],
 ) -> FixedHybridSchedule | StagnationHybridSchedule:
+    """Build the legacy schedule and validate the horizon of its bat steps."""
     if cfg["schedule"] == "iba_then_iga":
         return fixed_hybrid_schedule(cfg)
     size, terminal = cfg["population_size"], cfg["max_evaluations"]

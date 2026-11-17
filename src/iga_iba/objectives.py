@@ -20,6 +20,16 @@ def score_bicluster(
     m2: float,
     variance_epsilon: float = 1e-12,
 ) -> ObjectiveScore:
+    """Score one selected submatrix, with lower cost indicating a better result.
+
+    Compute signed Pearson correlations between gene profiles over the
+    selected conditions. The cost is ``1 - mean + std + m1 / g + m2 / c``,
+    where ``g`` and ``c`` count selected genes and conditions. It rewards
+    high average correlation, consistent correlations, and larger subsets.
+    Return a score with a reason if the bicluster is invalid. Constant or
+    near-constant gene profiles are invalid because Pearson is undefined
+    or unstable for them.
+    """
     for value, positive in ((m1, True), (m2, True), (variance_epsilon, False)):
         if (
             isinstance(value, bool)
@@ -53,6 +63,7 @@ def score_bicluster(
             return invalid("numerical_error")
         if np.any(variances <= variance_epsilon):
             return invalid("constant_profile")
+        # Use each gene pair once and exclude self-correlations on the diagonal.
         pairwise = np.corrcoef(block)[np.triu_indices(g, k=1)]
         if not np.isfinite(pairwise).all():
             return invalid("numerical_error")
@@ -66,6 +77,7 @@ def score_bicluster(
 
 
 def objective_settings(settings: Mapping[str, object]) -> dict[str, object]:
+    """Record the formula and weights needed to compare or reproduce scores."""
     return {
         "name": "pearson_size_v1",
         "direction": "minimize",

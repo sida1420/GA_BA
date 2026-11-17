@@ -27,12 +27,19 @@ VARIANT = "cooperative_iga_iba_v1"
 
 
 def fingerprint(mask: Mask | None) -> str | None:
+    """Identify the exchanged or guiding mask in traces without storing its bits."""
     return None if mask is None else hashlib.sha256(mask.tobytes()).hexdigest()
 
 
 def offer_to_genetic(
     population: Population, context: SearchContext, mask: Mask, score: ObjectiveScore
 ) -> tuple[bool, bool]:
+    """Offer an already scored bat solution to the IGA archive and population.
+
+    Return ``(inserted, archived)``. Archive acceptance checks the best cost.
+    Population insertion separately requires a distinct mask that improves
+    the worst slot, with invalid scores ranked last. Insertion copies the mask.
+    """
     if not score.valid:
         return False, False
     archived = context.offer_best(mask, score)
@@ -50,15 +57,25 @@ def offer_to_genetic(
 
 
 class CooperativeIGAIBA(Optimizer):
-    """Two independent search states with explicit, optional solution exchange."""
+    """Run persistent IBA and IGA populations with optional solution exchange."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        """Search in rounds of bat sweeps followed by genetic generations.
+
+        Each component has its own random stream, population, and archive.
+        Both must finish warm-up before exchange can start. After a bat
+        block, offer its best solution to IGA. After a genetic block, offer
+        its best solution as a bat guide. Transfers reuse the existing score.
+        After warm-up, only complete rounds advance the stagnation check.
+        Return the best solution seen across the two searches.
+        """
         from iga_iba.config import validate_cooperative_settings
 
         validate_expression(data)
         cfg = validate_cooperative_settings(self.config, data.values.shape)
         started = perf_counter()
         contexts, populations = {}, {}
+        # Separate streams keep the components' random draws independent.
         for stream, name in enumerate(("iba", "iga")):
             context = SearchContext(
                 data, cfg[name], np.random.default_rng(np.random.SeedSequence([seed, stream]))
@@ -84,6 +101,7 @@ class CooperativeIGAIBA(Optimizer):
         sweeps = generations = rounds = 0
 
         def checkpoint(phase, cycle):
+            """Update the combined best and record the sum of both evaluation counts."""
             nonlocal best_mask, best_score, winner
             for name, context in contexts.items():
                 if context.best_score is not None and (
@@ -107,9 +125,11 @@ class CooperativeIGAIBA(Optimizer):
             history.append(ProgressRecord(evaluation, perf_counter() - started, summary))
 
         def remaining():
+            """Return how much work fits under the shared evaluation limit."""
             return cfg["max_evaluations"] - bats.evaluations - genes.evaluations
 
         def exchange(sender, receiver, cycle):
+            """Reuse the sender's best score and record what the receiver accepted."""
             source, target = contexts[sender], contexts[receiver]
             if source.best_score is None:
                 return
@@ -120,6 +140,7 @@ class CooperativeIGAIBA(Optimizer):
                     populations[receiver], target, source.best_mask, source.best_score
                 )
             else:
+                # The genetic solution can change the guide without moving any bat.
                 archived = target.offer_best(source.best_mask, source.best_score)
             exchanges.append(
                 {
@@ -138,6 +159,7 @@ class CooperativeIGAIBA(Optimizer):
         tracker = StagnationTracker(cfg["patience_rounds"])
         tracker.update(None if best_score is None else best_score.cost)
         warmup = cfg.get("warmup_patience", 0)
+        # A tracker remains here until its component has completed warm-up.
         warmup_trackers = {}
         if warmup:
             for name, context in contexts.items():
@@ -152,6 +174,7 @@ class CooperativeIGAIBA(Optimizer):
                 break
             # Readiness takes effect at the next round's exchange points.
             cooperating = not warmup_trackers
+            # Save which guide the bat block starts with so later gains can be traced.
             block = {
                 "round": cycle,
                 "start_guide": fingerprint(bats.best_mask),
@@ -164,6 +187,7 @@ class CooperativeIGAIBA(Optimizer):
                     complete = False
                     break
                 before = bats.evaluations
+                # The bat context can spend only the work left after IGA's evaluations.
                 with bats.limit_evaluations(cfg["max_evaluations"] - genes.evaluations):
                     bat_step(
                         populations["iba"],
@@ -204,6 +228,7 @@ class CooperativeIGAIBA(Optimizer):
                     )
                 populations["iga"] = generation.population
                 spent = genes.evaluations - before
+                # Retained elites already have scores, so only new children count.
                 full_generation = spent == generation_size
                 generations += full_generation
                 if (
@@ -230,6 +255,7 @@ class CooperativeIGAIBA(Optimizer):
                 stop = "stagnation"
                 break
             if not cooperating and not warmup_trackers:
+                # Start counting stagnant rounds from the best reached during warm-up.
                 tracker = StagnationTracker(cfg["patience_rounds"])
                 tracker.update(None if best_score is None else best_score.cost)
         if best_mask is None:

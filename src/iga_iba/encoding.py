@@ -15,6 +15,7 @@ def _validate_dimensions(n_genes: int, n_conditions: int) -> None:
 
 
 def validate_bicluster_indices(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> None:
+    """Check that every row and column index is a unique integer in bounds."""
     _validate_dimensions(n_genes, n_conditions)
     for indices, size in ((bicluster.rows, n_genes), (bicluster.columns, n_conditions)):
         if any(
@@ -28,6 +29,10 @@ def validate_bicluster_indices(bicluster: Bicluster, *, n_genes: int, n_conditio
 
 
 def encode(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> NDArray[np.bool_]:
+    """Create a Boolean vector with gene bits first and condition bits second.
+
+    A true bit includes that row or column in the selected submatrix.
+    """
     validate_bicluster_indices(bicluster, n_genes=n_genes, n_conditions=n_conditions)
     mask = np.zeros(n_genes + n_conditions, dtype=bool)
     for index in bicluster.rows:
@@ -49,6 +54,7 @@ def _validate_mask(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) 
 
 
 def decode(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) -> Bicluster:
+    """Split the mask at ``n_genes`` and return the selected row and column indices."""
     _validate_mask(mask, n_genes=n_genes, n_conditions=n_conditions)
     return Bicluster(
         tuple(int(i) for i in np.flatnonzero(mask[:n_genes])),
@@ -65,6 +71,11 @@ def repair(
     min_columns: int,
     rng: np.random.Generator,
 ) -> NDArray[np.bool_]:
+    """Copy the mask and fill any shortfall in its selected genes or conditions.
+
+    Repair each segment independently. Sample only unselected positions
+    and add exactly enough bits to meet the minimum. Keep existing selections.
+    """
     _validate_mask(mask, n_genes=n_genes, n_conditions=n_conditions)
     result = mask.copy()
     for segment, minimum in ((result[:n_genes], min_rows), (result[n_genes:], min_columns)):
