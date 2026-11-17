@@ -1,4 +1,4 @@
-"""Simple GA biclustering with common interfaces for future improved algorithms."""
+"""Biclustering optimizers and shared experiment interfaces."""
 
 from .algorithms import BA, GA, IBA, IGA, HybridIGAIBA
 

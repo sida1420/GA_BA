@@ -77,6 +77,6 @@ The final full test suite passed all 439 tests. Ruff, formatting, compilation
 and whitespace checks passed. Resuming the completed study verified all
 saved runs and preserved their result files byte-for-byte.
 
-[Shared report](../results/optimizer_study/scaled_hybrid_ablation/report.html)
-[Artifact audit](../results/optimizer_study/scaled_hybrid_ablation/artifact_audit.json)
-[Candidate configuration](../results/optimizer_study/scaled_hybrid_ablation/synthetic_42/bat_only.toml)
+[Shared report](../../results/optimizer_study/scaled_hybrid_ablation/report.html)
+[Artifact audit](../../results/optimizer_study/scaled_hybrid_ablation/artifact_audit.json)
+[Candidate configuration](../../results/optimizer_study/scaled_hybrid_ablation/synthetic_42/bat_only.toml)

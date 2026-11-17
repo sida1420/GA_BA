@@ -1,6 +1,6 @@
 # Optimizer improvement progress
 
-The study protocol is frozen in [optimizer_study.toml](../configs/optimizer_study.toml).
+The study protocol is frozen in [optimizer_study.toml](../../configs/optimizer_study.toml).
 The paired screen uses population 16, identical initialization and genetic operators,
 10,000 evaluations, and a paper inertia denominator of 624. The existing tuned
 configs are the incumbent references. Saved hybrid runs supply numerical replay
@@ -42,12 +42,12 @@ the winning mask and objective components, and the allocation of 16
 initialization, 4,992 IBA and 4,992 IGA evaluations. The independent review
 also compared 126 seeded runs against the starting code across all five methods
 and read 65 saved runs from six experiment directories.
-[Replay record](../results/optimizer_study/final_replays/study.json)
+[Replay record](../../results/optimizer_study/final_replays/study.json)
 
 The seed-0 GA and BA from an older 10,000-evaluation experiment also replayed
 exactly. The offline hybrid report was rebuilt from a copy of its saved artifacts.
-[GA and BA replay evidence](../results/optimizer_study/ga_ba_replays.json)
-[Regenerated offline report](../results/optimizer_study/legacy_report_replay/report.html)
+[GA and BA replay evidence](../../results/optimizer_study/ga_ba_replays.json)
+[Regenerated offline report](../../results/optimizer_study/legacy_report_replay/report.html)
 
 Across the 12 paired cases, the immediate global-best gate accepted 363 of
 59,904 bat proposals. The incumbent immediate current-bat gate accepted 2,166.
@@ -57,15 +57,15 @@ CDC15, and lowered it on synthetic 607. Freezing the guide with the current-bat
 gate worsened average cost on all four matrices. Figure 8's combined changes
 helped on synthetic 42, tied on 73, and hurt on synthetic 607 and CDC15.
 The current-bat gate and immediate guide stay in the development incumbent.
-[Gate results and convergence](../results/optimizer_study/bat_policy_screen/screen.md)
+[Gate results and convergence](../../results/optimizer_study/bat_policy_screen/screen.md)
 
 ## Runnable Wu-oriented references
 
 | Config | Source rules and choices |
 | --- | --- |
-| [IGA](../configs/iga_wu_ref.toml) | Inverse-cost roulette, two-point crossover, zero-floor adaptive rates, no elites, a per-offspring swap/insertion gate, and Logistic initialization. The mating rates use the saved parent fitness at generation start. Coefficients are 0.70 and 0.80 for crossover and 0.075 and 0.10 for mutation. Flat valid fitness falls back to the base rate. |
-| [IBA](../configs/iba_wu_ref.toml) | Unnormalized paper inertia, V transfer, proposal-bit flip or guide-bit copy, and the Fig. 7 gate with immediate guidance. Keeps the project's sparse local walk and velocity clamp. Uses Logistic initialization to match hybrid controls. |
-| [Hybrid](../configs/hybrid_wu_ref.toml) | One IBA sweep followed by one IGA generation, with the Fig. 8 bat policies above. Keeps bat state by position across IGA replacement. Uses one evaluation archive and the same objective as both standalone arms. |
+| [IGA](../../configs/iga_wu_ref.toml) | Inverse-cost roulette, two-point crossover, zero-floor adaptive rates, no elites, a per-offspring swap/insertion gate, and Logistic initialization. The mating rates use the saved parent fitness at generation start. Coefficients are 0.70 and 0.80 for crossover and 0.075 and 0.10 for mutation. Flat valid fitness falls back to the base rate. |
+| [IBA](../../configs/iba_wu_ref.toml) | Unnormalized paper inertia, V transfer, proposal-bit flip or guide-bit copy, and the Fig. 7 gate with immediate guidance. Keeps the project's sparse local walk and velocity clamp. Uses Logistic initialization to match hybrid controls. |
+| [Hybrid](../../configs/hybrid_wu_ref.toml) | One IBA sweep followed by one IGA generation, with the Fig. 8 bat policies above. Keeps bat state by position across IGA replacement. Uses one evaluation archive and the same objective as both standalone arms. |
 
 The author code, exact source settings, and the target optimum in Wu Eq. (8)
 remain unknown. The references use the project's shared signed Pearson and size
@@ -75,7 +75,7 @@ partial final phase. Hybrid initialization is set by `[hybrid]`.
 Explicit hybrid operator settings take precedence over standalone phase settings.
 Existing IGA configs preserve their bit-flip default and the legacy hybrid
 continues to select its own mutation.
-[Reference reports](../results/optimizer_study/wu_references)
+[Reference reports](../../results/optimizer_study/wu_references)
 
 ### Standalone development comparison
 
@@ -92,7 +92,7 @@ its mutation to ordinary bit flips improved cost on synthetic 42 and 73,
 and raised cost on synthetic 607 and CDC15. Normalized inertia helped on
 synthetic 73, tied on 607, and raised cost on 42 and CDC15. The evidence supports
 keeping both IBA mutation rules available for the next comparison.
-[Standalone results and convergence](../results/optimizer_study/standalone_screen/screen.md)
+[Standalone results and convergence](../../results/optimizer_study/standalone_screen/screen.md)
 
 ## First hybrid allocation screen
 
@@ -111,7 +111,7 @@ independent matched-work phases on synthetic 42 and 73. Synthetic 607 lost on
 both comparisons, and on CDC15 the apparent equal-budget gain disappeared
 when compared with its own phase-work controls. These data support carrying
 forward 7:1 and 3:1, with 1:1 as the reference at the next budget.
-[Allocation results and convergence](../results/optimizer_study/allocation_screen/screen.md)
+[Allocation results and convergence](../../results/optimizer_study/allocation_screen/screen.md)
 
 The phase records verify time ordering and budget intervals. Bounded inertia
 uses the actual reachable number of bat sweeps. Keep it out of fixed-denominator
@@ -166,7 +166,7 @@ Runs save per-phase evaluation intervals, invalid and repeated counts,
 archive source and mask before and after each phase, and accepted-population
 statistics at checkpoints. The saved archive snapshots bracket an entire
 phase. The later handoff screen records the incoming and outgoing bat population.
-[5,000-evaluation comparison and shared plots](../results/optimizer_study/stagnation_screen/screen.md)
+[5,000-evaluation comparison and shared plots](../../results/optimizer_study/stagnation_screen/screen.md)
 
 ## Genetic refinement
 
@@ -217,7 +217,7 @@ and from 635 to 2,589 under stagnation. They yielded nine direct gains under
 arms tied the strongest standalone on synthetic 73 with stagnation and
 finished behind it elsewhere. Carry the two archive mating schedules into the
 handoff comparison, with the corresponding unmodified operators as controls.
-[Refinement comparison, phase diagnostics, and shared plots](../results/optimizer_study/refinement_screen/screen.md)
+[Refinement comparison, phase diagnostics, and shared plots](../../results/optimizer_study/refinement_screen/screen.md)
 
 ## Bat-state handoff
 
@@ -273,8 +273,8 @@ Carry 7:1 with retained slots and both stagnation handoffs into active-parameter
 selection. The fixed 7:1 reset arm loses the improvement over tuned IGA on
 synthetic 607, while stagnation reset improves the CDC15 pilot. A wider
 development comparison can test whether that choice generalizes.
-[Handoff results and shared convergence](../results/optimizer_study/handoff_screen/screen.md)
-[First-transfer replay and raw observations](../results/optimizer_study/handoff_screen/handoff_prefixes.md)
+[Handoff results and shared convergence](../../results/optimizer_study/handoff_screen/screen.md)
+[First-transfer replay and raw observations](../../results/optimizer_study/handoff_screen/handoff_prefixes.md)
 
 Verification for this stage passed all 359 tests, Ruff checks and formatting,
 compilation, and the diff whitespace check. Saved-report regeneration succeeded.
@@ -313,7 +313,7 @@ configuration uses eight stagnant bat sweeps and a four-sweep cooldown, bat
 mutation probability 0.03846153846, and base genetic mutation probability 0.1.
 It retains paper inertia and adaptive mutation. Archive mating forces
 crossover, as declared in the refinement experiment.
-[Runnable experimental config](../results/optimizer_study/active_retuning/selected_config.toml)
+[Runnable experimental config](../../results/optimizer_study/active_retuning/selected_config.toml)
 
 | Development outcome | Selected hybrid |
 | --- | ---: |
@@ -345,8 +345,8 @@ final dataset has four seeds and a separate shared convergence plot. Raw
 tables include objective components, selected dimensions, recovery and phase
 work. The experimental export precedes the matched-control reruns. The
 finalists and reference settings are frozen in the saved trial manifests.
-[Selection tables, phase comparisons and plots](../results/optimizer_study/active_retuning/selection_report.md)
-[Machine-readable development evidence](../results/optimizer_study/active_retuning/development_evidence.json)
+[Selection tables, phase comparisons and plots](../../results/optimizer_study/active_retuning/selection_report.md)
+[Machine-readable development evidence](../../results/optimizer_study/active_retuning/development_evidence.json)
 
 The resume audit normalizes CSV paths before comparing their identities,
 verifies current input fingerprints, and preserves incomplete jobs before a
@@ -367,7 +367,7 @@ first time course. GSE15147 contributes a 256 × 6 DBY8268 heat-shock series.
 The six-column heat-shock matrix has a different condition count from the
 training cases, which will be handled as a separate matrix-level comparison.
 The final holdout remains reserved for the next evaluation.
-[Data preparation and source records](../data/README.md)
+[Data preparation and source records](../../data/README.md)
 
 ## Final holdout benchmark
 
@@ -394,7 +394,7 @@ density-based BA and a full OAEVOB comparator remain deferred under the
 optional-source scope. Their required representations and counted
 operators are recorded in the final method summary.
 [Final method decisions and results](optimizer_final_summary.md)
-[Primary offline report](../results/optimizer_study/final_holdout/primary/report.html)
+[Primary offline report](../../results/optimizer_study/final_holdout/primary/report.html)
 
 ### Completed larger-budget and timing checks
 
@@ -419,8 +419,8 @@ every primary winning standalone, including original IBA, to the initial
 six-method sample. The original 36 measurements remain preserved in a
 separate CSV. The final sample ran with one BLAS thread after the worker pool
 and tests finished; its hardware and scope are recorded alongside the CSV.
-[Sensitivity offline report](../results/optimizer_study/final_holdout/sensitivity/report.html)
-[Timing environment](../results/optimizer_study/final_holdout/timing_environment.json)
+[Sensitivity offline report](../../results/optimizer_study/final_holdout/sensitivity/report.html)
+[Timing environment](../../results/optimizer_study/final_holdout/timing_environment.json)
 
 ### Final verification
 
@@ -439,7 +439,7 @@ gene/condition IDs and 256-gene eligible backgrounds. Sixteen shared
 convergence plots have matching PNG/SVG exports. All 624 individual trial
 TOML exports round-trip and resolve to their saved run settings; they write
 replays to a separate output location and do not recommend a default.
-[Machine-readable final audit](../results/optimizer_study/final_holdout/artifact_audit.json)
+[Machine-readable final audit](../../results/optimizer_study/final_holdout/artifact_audit.json)
 
 Milestones 6–7 are complete. Earlier unchecked experiments and the optional
 full algorithms from other sources remain separately scoped follow-up work.
@@ -478,8 +478,8 @@ and stopping reasons match. Each hybrid spent 50 initialization and 9,950
 bat evaluations with no IGA work. The full suite passed 416 tests. Independent
 review found no issues; Ruff, formatting, compilation and whitespace checks
 passed. These results establish parity without changing optimizer code.
-[Shared parity report](../results/optimizer_study/original_iba_parity/report.html)
-[Exact numerical evidence](../results/optimizer_study/original_iba_parity/parity_audit.json)
+[Shared parity report](../../results/optimizer_study/original_iba_parity/report.html)
+[Exact numerical evidence](../../results/optimizer_study/original_iba_parity/parity_audit.json)
 
 ## Original IBA with genetic refinement
 
@@ -518,8 +518,8 @@ validate every trial against frozen matrix fingerprints/shapes, seed coverage,
 algorithm, settings and budget before writing outputs. Four negative
 regression cases verify those failures, and all 17 focused clock/study
 checks pass. The final full-suite verification is recorded in the task ledger.
-[Shared development report](../results/optimizer_study/original_iba_refinement/report.html)
-[Per-matrix horizon effects](../results/optimizer_study/original_iba_refinement/analysis.json)
+[Shared development report](../../results/optimizer_study/original_iba_refinement/report.html)
+[Per-matrix horizon effects](../../results/optimizer_study/original_iba_refinement/analysis.json)
 [Plan and execution ledger](original_iba_refinement_plan.md)
 
 Final verification after the review fix passed 433 tests. Ruff, formatting,
@@ -530,7 +530,7 @@ images and four convergence PNG/SVG pairs passed the artifact audit, which
 also validates all 84 trials, frozen fingerprints/settings/seeds, phase
 budgets, scored initial populations and objective components. No default
 configuration or old benchmark result was changed.
-[Final artifact audit](../results/optimizer_study/original_iba_refinement/artifact_audit.json)
+[Final artifact audit](../../results/optimizer_study/original_iba_refinement/artifact_audit.json)
 
 ## Add/remove mutation on original IBA
 
@@ -559,8 +559,8 @@ selected masks. The audit verified 48 matched phase controls, all paired
 initialization hashes, and seven embedded images. Both study reports rebuilt
 from saved results with optimizer calls blocked. The earlier report rebuilt
 byte-for-byte in a separate directory. The full suite passed 436 tests.
-[Shared report](../results/optimizer_study/original_iba_novelty/report.html)
-[Artifact audit](../results/optimizer_study/original_iba_novelty/artifact_audit.json)
+[Shared report](../../results/optimizer_study/original_iba_novelty/report.html)
+[Artifact audit](../../results/optimizer_study/original_iba_novelty/artifact_audit.json)
 
 ## Dimension-scaled bat mutation
 
@@ -576,7 +576,7 @@ regression on matrix 607 and a mean cell-Jaccard increase of 0.0588.
 
 All 438 tests passed. The report rebuilt from saved runs with optimizers
 blocked. The full cost and mutation breakdown appears in the study report.
-[Shared report](../results/optimizer_study/hybrid_mutation_scaling/report.html)
+[Shared report](../../results/optimizer_study/hybrid_mutation_scaling/report.html)
 [Protocol and verification](hybrid_mutation_scaling_plan.md)
 
 ## IGA on the dimension-scaled hybrid
@@ -592,7 +592,7 @@ which did not improve the archive. Both bat-only controls ended at cost
 0.888371, versus 0.945944 for the hybrid. Original IBA reached 0.796048.
 The full scaled bat-only configuration is the candidate from this
 development comparison for fresh validation against original IBA.
-[Shared report](../results/optimizer_study/scaled_hybrid_ablation/report.html)
+[Shared report](../../results/optimizer_study/scaled_hybrid_ablation/report.html)
 [Detailed results and verification](scaled_hybrid_ablation_plan.md)
 
 ## Fresh validation of the scaled bat-only candidate
@@ -608,7 +608,7 @@ assignment's baseline recommendation.
 The saved biological membership table and two 256-gene backgrounds support
 the pathway analysis. The frozen protocol records GEO source and platform
 hashes, exact samples, probe mappings, and data fingerprints.
-[Shared validation report](../results/optimizer_study/scaled_iba_validation/report.html)
+[Shared validation report](../../results/optimizer_study/scaled_iba_validation/report.html)
 [Protocol and detailed results](scaled_iba_validation_plan.md)
 
 ## KEGG pathway enrichment
@@ -620,4 +620,4 @@ The smallest raw p was 0.007602 for GSE28 metabolic pathways, with eight
 observed genes versus 3.27 expected. Seven runs shared that result. These
 repeated searches describe algorithm stability on the same matrix. The
 analysis records KEGG mapping coverage and supports Chapter 4.5.
-[Chapter 4.5 draft](kegg_enrichment_results.md) · [Shared report](../results/optimizer_study/kegg_validation/report.html)
+[Chapter 4.5 draft](../kegg_enrichment_results.md) · [Shared report](../../results/optimizer_study/kegg_validation/report.html)

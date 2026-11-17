@@ -33,14 +33,14 @@ def load_expression(path: Path) -> ExpressionData:
             raise ValueError(f"Malformed expression CSV: {error}") from error
     if not rows or rows[0][0:1] != ["gene_id"]:
         raise ValueError("CSV must start with gene_id followed by condition headers")
-    width = len(rows[0])
-    if any(len(row) != width for row in rows[1:]):
+    header, *records = rows
+    if any(len(row) != len(header) for row in records):
         raise ValueError("Each CSV row must have the same number of fields as its header")
     try:
-        values = np.array([row[1:] for row in rows[1:]], dtype=np.float64)
+        values = np.array([row[1:] for row in records], dtype=np.float64)
     except (ValueError, TypeError) as error:
         raise ValueError("CSV expression cells must contain finite numbers") from error
-    result = ExpressionData(values, tuple(row[0] for row in rows[1:]), tuple(rows[0][1:]))
+    result = ExpressionData(values, tuple(row[0] for row in records), tuple(header[1:]))
     validate_expression(result)
     return result
 

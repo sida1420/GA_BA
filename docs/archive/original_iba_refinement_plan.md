@@ -114,8 +114,8 @@ every case/seed, phase work and clock, genetic-share bounds and reconstructed
 objective components. Two saved paper-hybrid fixtures replay numerically
 after the clock extension; all twelve original-IBA control replays match.
 
-[Shared development report](../results/optimizer_study/original_iba_refinement/report.html)
-[Artifact audit](../results/optimizer_study/original_iba_refinement/artifact_audit.json)
+[Shared development report](../../results/optimizer_study/original_iba_refinement/report.html)
+[Artifact audit](../../results/optimizer_study/original_iba_refinement/artifact_audit.json)
 
 The tested genetic bundle remains experimental. The next mutation-scaling
 or genetic-novelty study needs its own frozen development contrast; this

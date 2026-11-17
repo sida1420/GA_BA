@@ -16,7 +16,7 @@
 - [x] Add failing hybrid-tuner tests for deterministic unique candidates, coverage of every active numeric parameter, paper mechanisms remaining fixed, valid nested settings/common values, full budget at boundary populations and horizon, trial reproducibility, and runnable exported config. Implement the tuner and export helper.
 - [x] Run the complete staged study. Save candidate space, protocol, per-case CSVs, training-selected settings and effective config before holdout; never change selection based on holdout.
 - [x] Save `configs/hybrid_tuned.toml`, training/holdout analysis and per-parameter controls. Render shared original/tuned hybrid figures on the same held-out data and evaluation cap. Inspect the offline report.
-- [x] Run appropriate tests/lint/format/compile checks, review the completed study and artifact generation, fix any material findings, and record all results in `docs/hybrid_tuning_progress.md`.
+- [x] Run appropriate tests/lint/format/compile checks, review the completed study and artifact generation, fix any material findings, and record all results in `docs/archive/hybrid_tuning_progress.md`.
 
 ## Review focus
 

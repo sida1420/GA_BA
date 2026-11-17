@@ -5,7 +5,6 @@ explicit project choices because the paper does not supply executable details.
 """
 
 from collections import Counter
-from functools import partial
 
 from iga_iba.config import validate_hybrid_settings
 from iga_iba.data import validate_expression
@@ -14,24 +13,7 @@ from iga_iba.types import ExpressionData, OptimizationResult
 
 from .ba import BatState, bat_step, make_bat_state
 from .base import Optimizer, Population, SearchContext, logistic_masks, seeded_rng
-from .ga import GeneticStepResult, genetic_step
-from .iba import _operator_callbacks, best_guided_mutation
-from .iga import genetic_operators, mixed_mutation, permutation_mutation
-
-
-def reconcile_bat_state(
-    previous: BatState, source_indices: tuple[int | None, ...], *, loudness_initial: float
-) -> BatState:
-    """Retain each saved survivor's own state; evaluated offspring start fresh."""
-    state = make_bat_state(
-        len(source_indices), previous.velocities.shape[1], loudness_initial=loudness_initial
-    )
-    for index, source in enumerate(source_indices):
-        if source is not None:
-            state.velocities[index] = previous.velocities[source]
-            state.loudness[index] = previous.loudness[source]
-            state.pulse_rates[index] = previous.pulse_rates[source]
-    return state
+from .iga import GeneticStepResult, genetic_step
 
 
 def apply_genetic_handoff(
@@ -42,12 +24,21 @@ def apply_genetic_handoff(
     policy: str,
     loudness_initial: float,
 ) -> tuple[Population, BatState]:
+    """Choose which positions and bat state survive the genetic generation."""
     if policy == "retain_bat_population":
         return population, state
     if policy == "retain_survivors_reset_new":
-        state = reconcile_bat_state(
-            state, generation.source_indices, loudness_initial=loudness_initial
+        previous = state
+        state = make_bat_state(
+            len(generation.source_indices),
+            previous.velocities.shape[1],
+            loudness_initial=loudness_initial,
         )
+        for index, source in enumerate(generation.source_indices):
+            if source is not None:
+                state.velocities[index] = previous.velocities[source]
+                state.loudness[index] = previous.loudness[source]
+                state.pulse_rates[index] = previous.pulse_rates[source]
     return generation.population, state
 
 
@@ -55,6 +46,10 @@ class HybridIGAIBA(Optimizer):
     """One RNG, archive, evaluator and population, alternating bat and genetic phases."""
 
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
+        if self.config.get("schedule") == "cooperative":
+            from .cooperative import CooperativeIGAIBA
+
+            return CooperativeIGAIBA(self.config).optimize(data, seed=seed)
         validate_expression(data)
         cfg = validate_hybrid_settings(self.config, data.values.shape)
         schedule = plan_hybrid_schedule(cfg)
@@ -70,30 +65,19 @@ class HybridIGAIBA(Optimizer):
         context.checkpoint(population, phase=0, cycle=0)
         allocation = {"initialization": size, "iba": 0, "iga": 0}
         state = make_bat_state(size, length, loudness_initial=cfg["iba"]["loudness_initial"])
-        inertia, bat_mutation, guided_mutation = _operator_callbacks(
-            cfg["iba"], mutation_kind=cfg["bat_mutation"], guided=best_guided_mutation
-        )
-        prepare, child_mutation = genetic_operators(
-            cfg["iga"],
-            fitness_mapping=cfg["fitness_mapping"],
-            mutation_kind=cfg["genetic_mutation"],
-            permute=permutation_mutation,
-        )
+        bat_settings = {**cfg["iba"], "bat_mutation": cfg["bat_mutation"]}
+        genetic_settings = {
+            **cfg["iga"],
+            "fitness_mapping": cfg["fitness_mapping"],
+            "mutation": cfg["genetic_mutation"],
+            "support_edit_probability": cfg.get("support_edit_probability", 0.0),
+        }
         archive_matings = (
             Counter() if cfg.get("genetic_parent_policy") == "archive_roulette" else None
         )
-        edit_probability = cfg.get("support_edit_probability", 0.0)
-        if edit_probability > 0:
-            child_mutation = partial(
-                mixed_mutation,
-                mutate=child_mutation,
-                edit_probability=edit_probability,
-                dimensions={
-                    **context.dimensions,
-                    "min_rows": cfg["min_rows"],
-                    "min_columns": cfg["min_columns"],
-                },
-            )
+        observe_mating = (
+            None if archive_matings is None else lambda reason: archive_matings.update((reason,))
+        )
         events = schedule.events(
             lambda: context.best_score.cost if context.best_score is not None else None
         )
@@ -110,34 +94,22 @@ class HybridIGAIBA(Optimizer):
                         population,
                         state,
                         context,
-                        cfg=cfg["iba"],
+                        cfg=bat_settings,
                         sweep=sweep,
                         total_sweeps=schedule.bat_sweeps,
-                        inertia_for_sweep=inertia,
-                        mutate_proposal=bat_mutation,
-                        mutate_guided=guided_mutation,
                     )
                     allocation["iba"] += context.evaluations - before
                     checkpoint_population = population
                 else:
-                    phase_mating = prepare
-                    if archive_matings is not None:
-                        archive = (
-                            None
-                            if context.best_score is None
-                            else (context.best_mask, context.best_score.cost)
-                        )
-                        phase_mating = partial(
-                            prepare,
-                            archive=archive,
-                            observe_mating=lambda reason: archive_matings.update((reason,)),
-                        )
+                    archive = None
+                    if archive_matings is not None and context.best_score is not None:
+                        archive = context.best_mask, context.best_score.cost
                     generation = genetic_step(
                         population,
                         context,
-                        elite_count=cfg["iga"]["elite_count"],
-                        prepare_mating=phase_mating,
-                        mutate_child=child_mutation,
+                        cfg=genetic_settings,
+                        archive=archive,
+                        observe_mating=observe_mating,
                     )
                     checkpoint_population = generation.population
                     if cfg["iba_enabled"]:

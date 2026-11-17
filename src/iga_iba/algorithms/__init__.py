@@ -1,4 +1,4 @@
-"""GA, BA, IGA, IBA, and shared-population hybrid optimizers."""
+"""GA, BA, IGA, IBA, and hybrid biclustering optimizers."""
 
 from .ba import BA
 from .ga import GA

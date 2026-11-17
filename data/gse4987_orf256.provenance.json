@@ -1,0 +1,204 @@
+{
+  "accession": "GSE4987",
+  "title": "Yeast cell cycle",
+  "source_url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE4nnn/GSE4987/matrix/GSE4987_series_matrix.txt.gz",
+  "raw_sha256": "a5b31002f319c8dad65168afb64cfee98bcc7c713b126a3abcfff4803a3767cc",
+  "raw_bytes": 1268138,
+  "processed_sha256": "85fec3fdb1a1550087c817c5d91ff31acd97adb4cfc5e4652ec529e10a29fc66",
+  "dataset_fingerprint": "f2f0b129811dfe105a02ba021618224d245e4aa92909fd4872aaea1f4fd18ae1",
+  "processed_file": "gse4987_orf256.csv",
+  "shape": [
+    256,
+    25
+  ],
+  "id_namespace": "Saccharomyces cerevisiae nuclear systematic ORF identifiers",
+  "sample_title_pattern": "^Yeast cell cycle-time point (\\d+) min\\s+2001-08-(?:17|22)_",
+  "samples": [
+    {
+      "minutes": 0,
+      "accession": "GSM112133",
+      "title": "Yeast cell cycle-time point 0 min  2001-08-17_0000.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 5,
+      "accession": "GSM112134",
+      "title": "Yeast cell cycle-time point 5 min  2001-08-17_0005.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 10,
+      "accession": "GSM112135",
+      "title": "Yeast cell cycle-time point 10 min  2001-08-17_0010.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 15,
+      "accession": "GSM112136",
+      "title": "Yeast cell cycle-time point 15 min  2001-08-17_0015.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 20,
+      "accession": "GSM112137",
+      "title": "Yeast cell cycle-time point 20 min  2001-08-17_0020.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 25,
+      "accession": "GSM112138",
+      "title": "Yeast cell cycle-time point 25 min  2001-08-17_0025.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 30,
+      "accession": "GSM112139",
+      "title": "Yeast cell cycle-time point 30 min  2001-08-17_0030.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 35,
+      "accession": "GSM112140",
+      "title": "Yeast cell cycle-time point 35 min  2001-08-17_0035.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 40,
+      "accession": "GSM112141",
+      "title": "Yeast cell cycle-time point 40 min  2001-08-17_0040.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 45,
+      "accession": "GSM112142",
+      "title": "Yeast cell cycle-time point 45 min  2001-08-17_0045.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 50,
+      "accession": "GSM112143",
+      "title": "Yeast cell cycle-time point 50 min  2001-08-17_0050.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 55,
+      "accession": "GSM112144",
+      "title": "Yeast cell cycle-time point 55 min  2001-08-17_0055.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 60,
+      "accession": "GSM112145",
+      "title": "Yeast cell cycle-time point 60 min  2001-08-22_0060.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 65,
+      "accession": "GSM112146",
+      "title": "Yeast cell cycle-time point 65 min  2001-08-22_0065.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 70,
+      "accession": "GSM112147",
+      "title": "Yeast cell cycle-time point 70 min  2001-08-22_0070.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 75,
+      "accession": "GSM112148",
+      "title": "Yeast cell cycle-time point 75 min  2001-08-22_0075.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 80,
+      "accession": "GSM112149",
+      "title": "Yeast cell cycle-time point 80 min  2001-08-22_0080.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 85,
+      "accession": "GSM112150",
+      "title": "Yeast cell cycle-time point 85 min  2001-08-22_0085.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 90,
+      "accession": "GSM112151",
+      "title": "Yeast cell cycle-time point 90 min  2001-08-22_0090.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 95,
+      "accession": "GSM112152",
+      "title": "Yeast cell cycle-time point 95 min  2001-08-22_0095.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 100,
+      "accession": "GSM112153",
+      "title": "Yeast cell cycle-time point 100 min  2001-08-22_0100.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 105,
+      "accession": "GSM112154",
+      "title": "Yeast cell cycle-time point 105 min  2001-08-22_0105.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 110,
+      "accession": "GSM112155",
+      "title": "Yeast cell cycle-time point 110 min  2001-08-22_0110.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 115,
+      "accession": "GSM112156",
+      "title": "Yeast cell cycle-time point 115 min  2001-08-22_0115.rfm Yeast W303 cells"
+    },
+    {
+      "minutes": 120,
+      "accession": "GSM112157",
+      "title": "Yeast cell cycle-time point 120 min  2001-08-22_0120.rfm Yeast W303 cells"
+    }
+  ],
+  "source_data_processing": [
+    [
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver",
+      "normalized log ratio using Rosetta Resolver"
+    ]
+  ],
+  "eligible_orf_rows": 5905,
+  "orf_rows_rejected_for_missing_values": 309,
+  "orf_rows_rejected_for_duplicate_id": 0,
+  "row_selection": "Take 256 lowest SHA-256(accession|gene_id), then sort by gene_id",
+  "missingness_rule": "Reject rows missing a selected time point. No imputation.",
+  "normalization": "Keep the published normalized log expression ratios",
+  "constant_rule": "Reject range <= 1e-12 across selected samples"
+}

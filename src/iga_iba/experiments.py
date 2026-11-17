@@ -60,25 +60,23 @@ def run_experiment(config_path: Path, *, output_dir: Path | None = None) -> Path
         dataset_id = Path(cfg["data"]["path"]).stem
     algorithms = cfg["experiment"]["algorithms"]
     settings_by_algorithm = {
-        name: resolved_settings(cfg, data.values.shape, algorithm=name) for name in algorithms
+        name: resolved_settings(cfg, data.values.shape, algorithm=name)
+        for name in _OPTIMIZERS
+        if name in cfg
     }
     settings = settings_by_algorithm[algorithms[0]]
     for name in ("ga", "iga", "iba"):
         if name not in cfg:
             continue
-        optimizer_settings = settings_by_algorithm.get(name) or resolved_settings(
-            cfg, data.values.shape, algorithm=name
-        )
+        optimizer_settings = settings_by_algorithm[name]
         rate_keys = ("mutation_probability",)
         if name == "iga":
             rate_keys += tuple(IGA_RATE_DEFAULTS)
         cfg[name].update({key: optimizer_settings[key] for key in rate_keys})
     for key in ("m1", "m2", "variance_epsilon"):
         cfg["objective"][key] = settings[key]
-    if "hybrid" in cfg:
-        hybrid_settings = settings_by_algorithm.get("hybrid") or resolved_settings(
-            cfg, data.values.shape, algorithm="hybrid"
-        )
+    if "hybrid" in cfg and cfg["hybrid"]["schedule"] != "cooperative":
+        hybrid_settings = settings_by_algorithm["hybrid"]
         cfg["hybrid"].update({key: hybrid_settings[key] for key in HYBRID_OPERATOR_DEFAULTS})
         for key in ("stagnation_sweeps", "cooldown_sweeps"):
             if key in hybrid_settings:

@@ -45,6 +45,8 @@ _CONFIG_KEYS = {
     "objective": {"name", "direction", "m1", "m2", "dispersion", "variance_epsilon"},
     "visualization": {"formats", "dpi"},
 }
+_SEARCH_OPTIONAL = {"stagnation_patience"}
+
 _IGA_FLAGS = ("adaptive_crossover", "adaptive_mutation")
 _IGA_OPTIONS = {"selection", "crossover", *_IGA_FLAGS}
 IGA_RATE_DEFAULTS = {
@@ -79,6 +81,15 @@ _HYBRID_OPTIONAL = {
 }
 _CONFIG_KEYS["hybrid"] = _HYBRID_CONTROLS
 _ALGORITHMS = ("ga", "ba", "iga", "iba", "hybrid")
+_COOPERATIVE_KEYS = {
+    "schedule",
+    "iga_population_size",
+    "iba_sweeps_per_round",
+    "iga_generations_per_round",
+    "patience_rounds",
+    "exchange_enabled",
+}
+_COOPERATIVE_OPTIONAL = {"warmup_patience"}
 
 
 def _integer(value: object, minimum: int = 0) -> bool:
@@ -132,11 +143,14 @@ def _validate_keys(
     raise ValueError(error)
 
 
-def validate_search_settings(
+def _search_settings(
     config: Mapping[str, object], shape: tuple[int, int] | None = None
 ) -> dict[str, object]:
-    _validate_keys(config, _COMMON_KEYS, error="Search settings have missing or unknown keys")
-    settings = dict(config)
+    """Normalize common fields after the owning validator has checked all keys."""
+    settings = {key: config[key] for key in _COMMON_KEYS}
+    settings.update({key: config[key] for key in _SEARCH_OPTIONAL if key in config})
+    if "stagnation_patience" in settings and not _integer(settings["stagnation_patience"], 1):
+        raise ValueError("Stagnation patience must be a positive integer")
     for key in ("population_size", "max_generations", "max_evaluations", "min_rows", "min_columns"):
         if not _integer(settings[key], 1):
             raise ValueError(f"{key} must be a positive integer")
@@ -156,7 +170,10 @@ def validate_ga_settings(
     config: Mapping[str, object], shape: tuple[int, int] | None = None
 ) -> dict[str, object]:
     _validate_keys(
-        config, _COMMON_KEYS | _GENETIC_KEYS, error="GA settings have missing or unknown keys"
+        config,
+        _COMMON_KEYS | _GENETIC_KEYS,
+        optional=_SEARCH_OPTIONAL,
+        error="GA settings have missing or unknown keys",
     )
     settings = _validate_genetic_settings(config, shape)
     if settings["elite_count"] != 1:
@@ -167,8 +184,7 @@ def validate_ga_settings(
 def _validate_genetic_settings(
     config: Mapping[str, object], shape: tuple[int, int] | None
 ) -> dict[str, object]:
-    settings = dict(config)
-    settings.update(validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape))
+    settings = {**config, **_search_settings(config, shape)}
     if (
         not _integer(settings["tournament_size"], 2)
         or settings["tournament_size"] > settings["population_size"]
@@ -190,11 +206,10 @@ def validate_ba_settings(
     _validate_keys(
         config,
         _COMMON_KEYS | _BA_KEYS,
-        optional=_BAT_POLICIES,
+        optional=_BAT_POLICIES | _SEARCH_OPTIONAL,
         error="BA settings have missing or unknown keys",
     )
-    settings = dict(config)
-    settings.update(validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape))
+    settings = {**config, **_search_settings(config, shape)}
     if settings["transfer"] != "v_atan" or settings["local_search"] not in (
         "best_sparse_flip",
         "none",
@@ -236,11 +251,12 @@ def validate_iba_settings(
     _validate_keys(
         config,
         bat_keys | _IBA_OPTIONS,
-        optional=_IBA_OPTIONAL,
+        optional=_IBA_OPTIONAL | _SEARCH_OPTIONAL,
         error="IBA settings have missing or unknown keys",
     )
     settings = validate_ba_settings(
-        {key: config[key] for key in config.keys() & (bat_keys | _BAT_POLICIES)}, shape
+        {key: config[key] for key in config.keys() & (bat_keys | _BAT_POLICIES | _SEARCH_OPTIONAL)},
+        shape,
     )
     schedule = config["inertia_schedule"]
     if schedule not in ("fixed", "arctan_decay", "paper_arctan"):
@@ -278,10 +294,12 @@ def validate_iga_settings(
     _validate_keys(
         config,
         _COMMON_KEYS | _IGA_KEYS,
-        optional=_IGA_OPTIONAL | {"mutation"},
+        optional=_IGA_OPTIONAL | {"mutation"} | _SEARCH_OPTIONAL,
         error="IGA settings have missing or unknown keys",
     )
-    settings = _validate_genetic_settings({key: config[key] for key in genetic_keys}, shape)
+    settings = _validate_genetic_settings(
+        {key: config[key] for key in config.keys() & (genetic_keys | _SEARCH_OPTIONAL)}, shape
+    )
     if config["selection"] not in ("tournament", "roulette"):
         raise ValueError("Unsupported IGA selection")
     if config["crossover"] not in ("one_point", "two_point"):
@@ -311,10 +329,10 @@ def validate_hybrid_settings(
     _validate_keys(
         config,
         _COMMON_KEYS | _HYBRID_CONTROLS | {"iga", "iba"},
-        optional=_HYBRID_OPTIONAL,
+        optional=_HYBRID_OPTIONAL | _SEARCH_OPTIONAL,
         error="Hybrid settings have missing or unknown keys",
     )
-    common = validate_search_settings({k: config[k] for k in _COMMON_KEYS}, shape)
+    common = _search_settings(config, shape)
     settings = {
         **common,
         **{k: config[k] for k in _HYBRID_CONTROLS},
@@ -392,8 +410,11 @@ def resolved_settings(
 ) -> dict:
     if algorithm not in _ALGORITHMS or algorithm not in config:
         raise ValueError(f"Missing or unsupported algorithm settings: {algorithm}")
+    if algorithm == "hybrid" and config["hybrid"].get("schedule") == "cooperative":
+        return resolved_cooperative_settings(config, shape)
     search, objective = config["search"], config["objective"]
     settings = {key: search[key] for key in _CONFIG_KEYS["search"] - {"encoding"}}
+    settings.update({key: search[key] for key in _SEARCH_OPTIONAL if key in search})
     settings.update({key: objective[key] for key in ("m1", "m2", "variance_epsilon")})
     section = config[algorithm]
     if algorithm == "hybrid":
@@ -431,6 +452,78 @@ def resolved_settings(
     return validate_ga_settings(settings, shape)
 
 
+def validate_cooperative_settings(
+    config: Mapping[str, object], shape: tuple[int, int] | None = None
+) -> dict:
+    _validate_keys(
+        config,
+        _COMMON_KEYS | _COOPERATIVE_KEYS | {"iba", "iga"},
+        optional=_SEARCH_OPTIONAL | _COOPERATIVE_OPTIONAL,
+        error="Cooperative settings have missing or unknown keys",
+    )
+    common = _search_settings(config, shape)
+    settings = {**common, **{key: config[key] for key in _COOPERATIVE_KEYS}}
+    if "warmup_patience" in config:
+        if not _integer(config["warmup_patience"]):
+            raise ValueError("Cooperative warmup_patience must be a nonnegative integer")
+        settings["warmup_patience"] = config["warmup_patience"]
+    if settings["schedule"] != "cooperative" or type(settings["exchange_enabled"]) is not bool:
+        raise ValueError("Cooperative schedule and exchange_enabled are invalid")
+    for key in _COOPERATIVE_KEYS - {"schedule", "exchange_enabled"}:
+        if not _integer(settings[key], 1):
+            raise ValueError(f"Cooperative {key} must be a positive integer")
+    if settings["iga_population_size"] < 2:
+        raise ValueError("Cooperative genetic population must contain at least two individuals")
+    settings["iba"] = validate_iba_settings(config["iba"], shape)
+    settings["iga"] = validate_iga_settings(config["iga"], shape)
+    for name, size in (
+        ("iba", settings["population_size"]),
+        ("iga", settings["iga_population_size"]),
+    ):
+        phase = settings[name]
+        if phase["population_size"] != size or any(
+            phase[key] != common[key]
+            for key in (
+                "max_evaluations",
+                "min_rows",
+                "min_columns",
+                "m1",
+                "m2",
+                "variance_epsilon",
+            )
+        ):
+            raise ValueError("Cooperative components must share objective and safety settings")
+    if settings["max_evaluations"] < settings["population_size"] + settings["iga_population_size"]:
+        raise ValueError("Cooperative safety limit must allow initialization of both populations")
+    horizon = settings["max_generations"] * settings["iba_sweeps_per_round"]
+    if settings["iba"].get("inertia_horizon", settings["iba"]["max_generations"]) < horizon:
+        raise ValueError("Cooperative bat inertia horizon is shorter than the possible sweep count")
+    return settings
+
+
+def resolved_cooperative_settings(config: dict, shape: tuple[int, int] | None = None) -> dict:
+    section = config["hybrid"]
+    common = {key: config["search"][key] for key in _CONFIG_KEYS["search"] - {"encoding"}}
+    common.update({key: config["objective"][key] for key in ("m1", "m2", "variance_epsilon")})
+    phases = {}
+    for name, factor in (
+        ("iba", section["iba_sweeps_per_round"]),
+        ("iga", section["iga_generations_per_round"]),
+    ):
+        if not _integer(factor, 1):
+            raise ValueError("Cooperative phase steps must be positive integers")
+        child = {
+            **config,
+            "search": {**config["search"], "max_generations": common["max_generations"] * factor},
+        }
+        if name == "iga":
+            child["search"]["population_size"] = section["iga_population_size"]
+        elif child["iba"]["inertia_schedule"] != "fixed":
+            child["iba"] = {**config["iba"], "inertia_horizon": child["search"]["max_generations"]}
+        phases[name] = resolved_settings(child, shape, algorithm=name)
+    return validate_cooperative_settings({**common, **section, **phases}, shape)
+
+
 def load_config(path: Path) -> dict[str, object]:
     path = Path(path).resolve()
     with path.open("rb") as stream:
@@ -439,10 +532,19 @@ def load_config(path: Path) -> dict[str, object]:
     if not required <= set(cfg) or set(cfg) - set(_CONFIG_KEYS):
         raise ValueError("Configuration sections are missing or unknown")
     for section, values in cfg.items():
+        if section == "hybrid" and values.get("schedule") == "cooperative":
+            _validate_keys(
+                values,
+                _COOPERATIVE_KEYS,
+                optional=_COOPERATIVE_OPTIONAL,
+                error="Cooperative settings have missing or unknown keys",
+            )
+            continue
         _validate_keys(
             values,
             _CONFIG_KEYS[section],
             optional={
+                "search": _SEARCH_OPTIONAL,
                 "ba": _BAT_POLICIES,
                 "iba": _IBA_OPTIONAL,
                 "iga": _IGA_OPTIONAL,

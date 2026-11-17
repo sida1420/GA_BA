@@ -180,13 +180,14 @@ def test_archive_mating_uses_distinct_valid_donor_and_can_exchange_an_endpoint(
         return first.copy(), second.copy()
 
     monkeypatch.setattr(iga, "two_point_crossover", no_difference_in_cut)
-    settings = validate_iga_settings({**iga_config, "crossover": "two_point"})
+    settings = validate_iga_settings(
+        {**iga_config, "crossover": "two_point", "fitness_mapping": "inverse_cost"}
+    )
     mate = iga._prepare_mating(
         settings,
         [archive.copy(), donor, invalid],
         [1.0, 2.0, None],
         np.random.default_rng(1),
-        fitness_mapping="inverse_cost",
         archive=(archive, 1.0),
         observe_mating=recorded.append,
     )
@@ -205,7 +206,6 @@ def test_archive_mating_falls_back_to_base_mutation_without_a_weighted_donor(iga
         [archive.copy(), ~archive],
         [1.0, None],
         np.random.default_rng(1),
-        fitness_mapping="linear",
         archive=(archive, 1.0),
         observe_mating=recorded.append,
     )
@@ -247,23 +247,27 @@ def test_support_edit_changes_one_selected_dimension_without_crossing_minimum():
     assert any(edited[4:].sum() == 3 for edited in edits)
 
 
-def test_mixed_support_branch_can_edit_a_zero_rate_child_after_repair():
-    def forbidden(*args):
-        raise AssertionError("Selected support branch must skip the original mutator")
+def test_support_branch_edits_a_zero_rate_child_in_the_generation(iga_config, monkeypatch):
+    data, _ = make_synthetic(seed=42)
+    cfg = validate_iga_settings({**iga_config, "mutation_probability": 0, "elite_count": 0})
+    cfg["support_edit_probability"] = 1.0
+    context = base.SearchContext(data, cfg, np.random.default_rng(11))
+    population = context.initialize()
+    mask = np.zeros(sum(data.values.shape), dtype=bool)
 
-    dims = {"n_genes": 3, "n_conditions": 5, "min_rows": 2, "min_columns": 2}
-    mask = np.zeros(8, dtype=bool)
-    edited = iga.mixed_mutation(
-        mask,
-        np.random.default_rng(11),
-        0.0,
-        mutate=forbidden,
-        edit_probability=1.0,
-        dimensions=dims,
+    def mating(*args, **kwargs):
+        return lambda: ((mask.copy(), mask.copy()), (0.0, 0.0))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Selected support branch must skip bit-flip mutation")
+
+    monkeypatch.setattr(iga, "_prepare_mating", mating)
+    monkeypatch.setattr(iga, "bit_flip_mutation", forbidden)
+    generation = iga.genetic_step(population, context, cfg=cfg)
+    assert all(
+        child[:40].sum() >= 2 and child[40:].sum() >= 2 for child in generation.population.masks
     )
-    assert edited[:3].sum() >= 2
-    assert edited[3:].sum() >= 2
-    assert edited.sum() == 5
+    assert all(child.sum() == 5 for child in generation.population.masks)
     assert not mask.any()
 
 
@@ -280,7 +284,7 @@ def test_iga_elite_count_changes_offspring_budget(iga_config, elites, expected):
 def test_iga_scores_only_initial_masks_and_admitted_children(iga_config, monkeypatch):
     data, _ = make_synthetic(seed=42)
     calls = {"score": 0, "mutate": 0}
-    score, mutate = base.score_bicluster, ga.bit_flip_mutation
+    score, mutate = base.score_bicluster, iga.bit_flip_mutation
 
     def count_score(*args, **kwargs):
         calls["score"] += 1
@@ -291,7 +295,7 @@ def test_iga_scores_only_initial_masks_and_admitted_children(iga_config, monkeyp
         return mutate(*args, **kwargs)
 
     monkeypatch.setattr(base, "score_bicluster", count_score)
-    monkeypatch.setattr(ga, "bit_flip_mutation", count_mutation)
+    monkeypatch.setattr(iga, "bit_flip_mutation", count_mutation)
     result = iga.IGA({**iga_config, "max_evaluations": 12}).optimize(data, seed=0)
     assert [p.evaluations for p in result.history] == [6, 11, 12]
     assert calls == {"score": 12, "mutate": 6}

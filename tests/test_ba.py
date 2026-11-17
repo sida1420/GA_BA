@@ -343,18 +343,26 @@ def test_bat_acceptance_uses_pre_evaluation_guide(
     monkeypatch.setattr(ba, "propose_global", global_proposal)
     mutation_guides = []
 
-    def mutate(mask, guide, rng):
+    def mutate(mask, guide, rng, *, probability):
+        assert probability == 0.1
         mutation_guides.append(guide.copy())
         return mask
 
+    monkeypatch.setattr(ba, "best_guided_mutation", mutate)
     ba.bat_step(
         population,
         state,
         context,
-        cfg={**ba_config, "local_search": "none", "acceptance": acceptance, "guide_update": timing},
+        cfg={
+            **ba_config,
+            "local_search": "none",
+            "acceptance": acceptance,
+            "guide_update": timing,
+            "bat_mutation": "best_guided_flip",
+            "mutation_probability": 0.1,
+        },
         sweep=1,
         total_sweeps=1,
-        mutate_guided=mutate,
     )
     assert population.scores[0].cost == (first_cost if first_accepted else 2.0)
     assert context.best_score.cost == min(1.0, first_cost if first_cost is not None else 1.0)

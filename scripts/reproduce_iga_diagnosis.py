@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from iga_iba.algorithms import ga, iga
+from iga_iba.algorithms import base, iga
 from iga_iba.config import load_config, resolved_settings
 from iga_iba.data import make_synthetic
 from iga_iba.metrics import result_metrics
@@ -52,7 +52,7 @@ def run(job):
     mutation_rate_sum = 0.0
     pairs = changed_pairs = 0
     cross_rate_sum = 0.0
-    repair, mutate, cross = ga.repair, ga.bit_flip_mutation, iga.one_point_crossover
+    repair, mutate, cross = base.repair, iga.bit_flip_mutation, iga.one_point_crossover
 
     def observe_repair(*args, **kwargs):
         result = repair(*args, **kwargs)
@@ -78,8 +78,8 @@ def run(job):
         return left, right
 
     with (
-        patch.object(ga, "repair", observe_repair),
-        patch.object(ga, "bit_flip_mutation", observe_mutation),
+        patch.object(base, "repair", observe_repair),
+        patch.object(iga, "bit_flip_mutation", observe_mutation),
         patch.object(iga, "one_point_crossover", observe_crossover),
     ):
         result = iga.IGA(settings).optimize(data, seed=seed)

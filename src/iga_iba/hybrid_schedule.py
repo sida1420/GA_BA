@@ -18,7 +18,6 @@ class FixedHybridSchedule:
     phases: tuple[tuple[int, int], ...]
     population_size: int
     terminal: int
-    cycles: int
     bat_sweeps: int
     inertia_horizon: int
     variant: str
@@ -26,7 +25,9 @@ class FixedHybridSchedule:
     def events(self, best_cost: BestCost | None = None):
         start = self.population_size
         yield _event(0, 0, 0, start, "initialization")
-        for cycle in range(1, self.cycles + 1):
+        cycle = 0
+        while start < self.terminal:
+            cycle += 1
             for phase, cost in self.phases:
                 if start == self.terminal:
                     return
@@ -65,9 +66,7 @@ def fixed_hybrid_schedule(cfg: Mapping[str, object]) -> FixedHybridSchedule:
         if ratio != 1 or cfg["state_policy"] == "retain_bat_population"
         else ALTERNATING_HYBRID
     )
-    return FixedHybridSchedule(
-        phases, size, size + work, full + int(partial > 0), sweeps, horizon, variant
-    )
+    return FixedHybridSchedule(phases, size, size + work, sweeps, horizon, variant)
 
 
 @dataclass(frozen=True)

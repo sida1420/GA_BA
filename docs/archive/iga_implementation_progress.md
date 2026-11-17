@@ -23,7 +23,7 @@ Both methods used the same synthetic 40-by-12 matrix (data seed 42), seeds 0–4
 
 Median paired differences (IGA minus GA): cost +0.019304, cell-Jaccard 0, optimization time −2.483 s. IGA tied two seeds and had higher cost on three; recovery improved in two, tied in two, and declined in one. These measurements validate the implementation on this synthetic dataset. The timings reflect this run, which overlapped the test suite, and are not a controlled speed comparison.
 
-[Shared offline report](../results/ga_iga_demo/report.html) and [summary CSV](../results/ga_iga_demo/summary.csv). The CLI generated and regenerated the report with 10/10 successes. Offline browser checks found 13 loaded images, ten selected-ID sections, no external assets or page errors, and no horizontal page overflow at desktop or phone width.
+[Shared offline report](../../results/ga_iga_demo/report.html) and [summary CSV](../../results/ga_iga_demo/summary.csv). The CLI generated and regenerated the report with 10/10 successes. Offline browser checks found 13 loaded images, ten selected-ID sections, no external assets or page errors, and no horizontal page overflow at desktop or phone width.
 
 All 26 figure exports validated. The new full-budget GA runs matched the old GA/BA demo's GA runs exactly for all five seeds: selected masks, objective scores, and numerical history.
 

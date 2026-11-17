@@ -62,9 +62,9 @@ hypergeometric counts and rational Benjamini–Yekutieli calculations
 reproduced all 416 probabilities. The shared report rebuilt with network
 access and all optimizer entry points blocked. The final report shows the
 recurrence table and separates seed markers vertically.
-[Artifact audit](../results/optimizer_study/kegg_validation/artifact_audit.json)
+[Artifact audit](../../results/optimizer_study/kegg_validation/artifact_audit.json)
 
-[Shared report](../results/optimizer_study/kegg_validation/report.html) · [Chapter 4.5 draft](kegg_enrichment_results.md)
+[Shared report](../../results/optimizer_study/kegg_validation/report.html) · [Chapter 4.5 draft](../kegg_enrichment_results.md)
 
 [KEGG REST API](https://www.kegg.jp/kegg/rest/) · [Yeast reference](https://www.kegg.jp/kegg-bin/show_organism?org=sce)
 [SciPy hypergeometric distribution](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.hypergeom.html) · [SciPy FDR adjustment](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.false_discovery_control.html)

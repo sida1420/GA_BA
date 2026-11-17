@@ -68,7 +68,7 @@ def configurations():
 
 
 def run_job(job):
-    from iga_iba.algorithms import hybrid
+    from iga_iba.algorithms import ba
     from scripts.benchmark_optimizer_variants import population_digest
     from scripts.hybrid_ablation import DiagnosticContext, run_arm
 
@@ -93,7 +93,7 @@ def run_job(job):
                 initialization_sha256=self.initial_digest,
             )
 
-    with patch.object(hybrid, "best_guided_mutation", observer.mutate):
+    with patch.object(ba, "best_guided_mutation", observer.mutate):
         return run_arm(job, context_type=ObservedContext)
 
 

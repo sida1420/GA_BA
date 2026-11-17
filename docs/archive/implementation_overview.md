@@ -23,11 +23,11 @@ summary; the local papers take precedence where their methods provide more detai
 
 | ID | Source | Implementation contribution | Relevant evidence |
 | --- | --- | --- | --- |
-| R1 | Shehab et al. (2023), *A Comprehensive Review of Bat Inspired Algorithm: Variants, Applications, and Hybridization*. [PDF](related_works/A%20Comprehensive%20Review%20of%20Bat%20Inspired%20Algorithm.pdf); [DOI](https://doi.org/10.1007/s11831-022-09817-5) | Motivation for binary adaptation, diversity monitoring, and explicit local/global search controls. A review supplies context, not a complete implementation specification. | pp. 3-5: BA formulation and binary variants; pp. 24-25: limitations and future directions. |
-| R2 | Al-Asadi and Al-Mamory (2023), *An Improved BAT Algorithm Using Density-Based Clustering*. [PDF](related_works/An%20Improved%20BAT%20Algorithm%20Using%20Density-Based%20Clustering.pdf); [DOI](https://doi.org/10.4114/intartif.vol26iss72pp102-123) | Optional density-informed initialization, Logistic/Tent local perturbation, and stagnation recovery. Requires adaptation from continuous search to binary biclustering. | pp. 6-10, Section 4; Algorithm 2 on p. 8. |
-| R3 | Wu, Wang, and Wang (2025), *Gene expression data mining by hybrid biclustering with improved GA and BA*. [PDF](related_works/Gene%20expression%20data%20mining%20hybrid%20biclustering%20improved%20GA%20and%20BA.pdf); [DOI](https://doi.org/10.1038/s41598-025-18326-x) | Primary method: gene/condition masks, chaotic initialization, improved BA updates, adaptive GA operators, weighted objective, and alternating hybrid loop. | pp. 4-9, Eqs. (1)-(16); Figs. 7-8 on pp. 10-11; experiments on pp. 13-17. |
-| R4 | Bi et al. (2022), *Self-adaptive Bat Algorithm With Genetic Operations*. [PDF](related_works/Self-adaptive+Bat+Algorithm+With+Genetic+Operations.pdf); [DOI](https://doi.org/10.1109/JAS.2022.105695) | Optional feedback architecture using genetically updated exemplars and stagnation-triggered tournament replacement. This is a different coupling mechanism from R3. | pp. 3-5, Section III and Algorithm 1. |
-| R5 | Galindo-Hernández et al. (2025), *Online-adjusted evolutionary biclustering algorithm to identify significant modules in gene expression data*. [PDF](related_works/evolutionary%20biclustering%20algorithm%20identify%20modules%20in%20gene%20expression%20data.pdf); [DOI](https://doi.org/10.1093/bib/bbae681) | Optional integer representation, adaptive evolutionary parameters, redundancy control, and overlap-aware evaluation. Useful for scalability and later extensions. | pp. 3-7: preprocessing and operators; p. 7: Algorithm 2; p. 8: evaluation and parameters. |
+| R1 | Shehab et al. (2023), *A Comprehensive Review of Bat Inspired Algorithm: Variants, Applications, and Hybridization*. [PDF](../related_works/A%20Comprehensive%20Review%20of%20Bat%20Inspired%20Algorithm.pdf); [DOI](https://doi.org/10.1007/s11831-022-09817-5) | Motivation for binary adaptation, diversity monitoring, and explicit local/global search controls. A review supplies context, not a complete implementation specification. | pp. 3-5: BA formulation and binary variants; pp. 24-25: limitations and future directions. |
+| R2 | Al-Asadi and Al-Mamory (2023), *An Improved BAT Algorithm Using Density-Based Clustering*. [PDF](../related_works/An%20Improved%20BAT%20Algorithm%20Using%20Density-Based%20Clustering.pdf); [DOI](https://doi.org/10.4114/intartif.vol26iss72pp102-123) | Optional density-informed initialization, Logistic/Tent local perturbation, and stagnation recovery. Requires adaptation from continuous search to binary biclustering. | pp. 6-10, Section 4; Algorithm 2 on p. 8. |
+| R3 | Wu, Wang, and Wang (2025), *Gene expression data mining by hybrid biclustering with improved GA and BA*. [PDF](../related_works/Gene%20expression%20data%20mining%20hybrid%20biclustering%20improved%20GA%20and%20BA.pdf); [DOI](https://doi.org/10.1038/s41598-025-18326-x) | Primary method: gene/condition masks, chaotic initialization, improved BA updates, adaptive GA operators, weighted objective, and alternating hybrid loop. | pp. 4-9, Eqs. (1)-(16); Figs. 7-8 on pp. 10-11; experiments on pp. 13-17. |
+| R4 | Bi et al. (2022), *Self-adaptive Bat Algorithm With Genetic Operations*. [PDF](../related_works/Self-adaptive+Bat+Algorithm+With+Genetic+Operations.pdf); [DOI](https://doi.org/10.1109/JAS.2022.105695) | Optional feedback architecture using genetically updated exemplars and stagnation-triggered tournament replacement. This is a different coupling mechanism from R3. | pp. 3-5, Section III and Algorithm 1. |
+| R5 | Galindo-Hernández et al. (2025), *Online-adjusted evolutionary biclustering algorithm to identify significant modules in gene expression data*. [PDF](../related_works/evolutionary%20biclustering%20algorithm%20identify%20modules%20in%20gene%20expression%20data.pdf); [DOI](https://doi.org/10.1093/bib/bbae681) | Optional integer representation, adaptive evolutionary parameters, redundancy control, and overlap-aware evaluation. Useful for scalability and later extensions. | pp. 3-7: preprocessing and operators; p. 7: Algorithm 2; p. 8: evaluation and parameters. |
 
 The exploration/exploitation roles depend on the variant. R1 and R4 discuss weak
 exploration in standard BA; R3 assigns global exploration to its improved BA phase
@@ -50,7 +50,7 @@ rather than treating these role descriptions as universal properties of GA or BA
 
 ### 3.1 Input and output
 
-Use `ExpressionData` from [types.py](../src/iga_iba/types.py): a finite numeric matrix
+Use `ExpressionData` from [types.py](../../src/iga_iba/types.py): a finite numeric matrix
 `X` with shape `(G_total, C_total)`, genes in rows, conditions in columns, and aligned
 gene/condition identifiers. Record preprocessing and identifier mappings so selected
 indices can be traced back to original genes.
@@ -91,7 +91,7 @@ selects paired entries rather than the full selected row-by-column submatrix.
 
 **Project proposal:** use Boolean population arrays of shape `(P, D)`, with floating
 velocity arrays for BA. Implement encode/decode and feasibility in
-[encoding.py](../src/iga_iba/encoding.py). Require at least two genes and two
+[encoding.py](../../src/iga_iba/encoding.py). Require at least two genes and two
 conditions to attempt pairwise correlation. Also define behavior for constant gene
 profiles within the selected conditions, non-finite values, and duplicate candidates.
 The minimum dimensions alone do not guarantee a meaningful correlation.
@@ -125,7 +125,7 @@ definition in the accompanying method text. A plausible **project proposal** is 
 population standard deviation of the same pairwise correlations (`ddof=0`), but this
 must be recorded as an interpretation, not presented as a verified paper definition.
 
-Implementation requirements for [objectives.py](../src/iga_iba/objectives.py):
+Implementation requirements for [objectives.py](../../src/iga_iba/objectives.py):
 
 - Return the total cost and its separate components: mean correlation, dispersion,
   gene penalty, and condition penalty.
@@ -150,8 +150,8 @@ not a biological performance target.
 
 ### 5.1 Baselines: GA and BA
 
-Implement [ga.py](../src/iga_iba/algorithms/ga.py) with fixed-probability crossover
-and mutation, and [ba.py](../src/iga_iba/algorithms/ba.py) with a documented binary
+Implement [ga.py](../../src/iga_iba/algorithms/ga.py) with fixed-probability crossover
+and mutation, and [ba.py](../../src/iga_iba/algorithms/ba.py) with a documented binary
 adaptation. Use the same representation, objective, feasibility rules, data, and
 evaluation accounting as their improved versions.
 
@@ -183,7 +183,7 @@ candidates or uniform coverage. Compare it against uniform initialization in an 
 ### 5.3 Improved BA
 
 **Source:** R3 pp. 4-5, Eqs. (1)-(4), adds dynamic inertia, a V-shaped binary
-transfer, and flip mutation. Implement these in [iba.py](../src/iga_iba/algorithms/iba.py)
+transfer, and flip mutation. Implement these in [iba.py](../../src/iga_iba/algorithms/iba.py)
 with explicit bat state: chromosome, velocity, frequency, loudness, and pulse rate.
 
 The transfer function is:
@@ -216,7 +216,7 @@ and masks must remain unchanged when a rejected candidate is evaluated.
 
 **Source:** R3 pp. 7-11, Eqs. (10)-(11), and Fig. 8 use adaptive crossover/mutation,
 multi-point crossover, and roulette-wheel selection. Implement those mechanisms in
-[iga.py](../src/iga_iba/algorithms/iga.py), reusing the GA operators where possible.
+[iga.py](../../src/iga_iba/algorithms/iga.py), reusing the GA operators where possible.
 
 Compute adaptive probabilities from a documented higher-is-better utility so the
 paper's `f_max` and `f_avg` comparisons have consistent meaning. Specify `k1` through
@@ -253,7 +253,7 @@ decode and return the best feasible bicluster
 ```
 
 **Project proposal:** implement the loop in
-[hybrid.py](../src/iga_iba/algorithms/hybrid.py). The existing public
+[hybrid.py](../../src/iga_iba/algorithms/hybrid.py). The existing public
 `Optimizer.optimize(data, seed=...)` interface can remain the entry point, but it does
 not expose a population handoff. Add internal single-step helpers and a shared state
 contract before connecting IBA and IGA; do not merely call their independent
@@ -310,18 +310,18 @@ implementations. Keep the current `src/` and `docs/` organization.
 
 | Existing file | Responsibility / proposed helpers |
 | --- | --- |
-| [types.py](../src/iga_iba/types.py) | Existing input/result dataclasses; add an internal population-state contract and validation rules. |
-| [data.py](../src/iga_iba/data.py) | `load_expression`, `preprocess_expression`, `make_synthetic`; preserve IDs, source information, planted biclusters, and effective preprocessing settings. |
-| [encoding.py](../src/iga_iba/encoding.py) | `encode`, `decode`, `validate_mask`, and a documented repair policy. |
-| [objectives.py](../src/iga_iba/objectives.py) | Pairwise correlations, separately named cost components, invalid-candidate handling, and one counted evaluator shared by all methods. |
-| [algorithms/base.py](../src/iga_iba/algorithms/base.py) | Public optimizer interface, shared budget/RNG conventions, and agreed internal step signatures. |
-| [algorithms/ga.py](../src/iga_iba/algorithms/ga.py), [algorithms/ba.py](../src/iga_iba/algorithms/ba.py) | Documented baseline operators. |
-| [algorithms/iga.py](../src/iga_iba/algorithms/iga.py), [algorithms/iba.py](../src/iga_iba/algorithms/iba.py) | Individual improved methods with mechanisms independently switchable for ablation. |
-| [algorithms/hybrid.py](../src/iga_iba/algorithms/hybrid.py) | Shared population, alternating schedule, state reconciliation, and best-so-far preservation. |
-| [metrics.py](../src/iga_iba/metrics.py) | Metric eligibility, label/overlap protocol, coverage and recovery/relevance summaries. |
-| [experiments.py](../src/iga_iba/experiments.py) | Configuration validation, runs across seeds, tuning, benchmark/ablation, runtime/memory, and persistence. |
-| [plots.py](../src/iga_iba/plots.py) | Heatmaps using expression values; convergence and uncertainty plots from stored histories. |
-| [kegg.py](../src/iga_iba/kegg.py) | Gene-ID mapping, background specification, enrichment calls, caching, and adjusted results. |
+| [types.py](../../src/iga_iba/types.py) | Existing input/result dataclasses; add an internal population-state contract and validation rules. |
+| [data.py](../../src/iga_iba/data.py) | `load_expression`, `preprocess_expression`, `make_synthetic`; preserve IDs, source information, planted biclusters, and effective preprocessing settings. |
+| [encoding.py](../../src/iga_iba/encoding.py) | `encode`, `decode`, `validate_mask`, and a documented repair policy. |
+| [objectives.py](../../src/iga_iba/objectives.py) | Pairwise correlations, separately named cost components, invalid-candidate handling, and one counted evaluator shared by all methods. |
+| [algorithms/base.py](../../src/iga_iba/algorithms/base.py) | Public optimizer interface, shared budget/RNG conventions, and agreed internal step signatures. |
+| [algorithms/ga.py](../../src/iga_iba/algorithms/ga.py), [algorithms/ba.py](../../src/iga_iba/algorithms/ba.py) | Documented baseline operators. |
+| [algorithms/iga.py](../../src/iga_iba/algorithms/iga.py), [algorithms/iba.py](../../src/iga_iba/algorithms/iba.py) | Individual improved methods with mechanisms independently switchable for ablation. |
+| [algorithms/hybrid.py](../../src/iga_iba/algorithms/hybrid.py) | Shared population, alternating schedule, state reconciliation, and best-so-far preservation. |
+| [metrics.py](../../src/iga_iba/metrics.py) | Metric eligibility, label/overlap protocol, coverage and recovery/relevance summaries. |
+| [experiments.py](../../src/iga_iba/experiments.py) | Configuration validation, runs across seeds, tuning, benchmark/ablation, runtime/memory, and persistence. |
+| [plots.py](../../src/iga_iba/plots.py) | Heatmaps using expression values; convergence and uncertainty plots from stored histories. |
+| [kegg.py](../../src/iga_iba/kegg.py) | Gene-ID mapping, background specification, enrichment calls, caching, and adjusted results. |
 
 ## 9. Evaluation protocol before reporting FMI, SC, DBI, or ARI
 

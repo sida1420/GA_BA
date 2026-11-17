@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+, NumPy, existing TOML/JSON/CSV/NPZ persistence, Matplotlib/seaborn reports, pytest and Ruff. No additional dependencies.
 
-**Spec:** [Implementation overview](implementation_overview.md), Sections 3-5.1 and 8-12; [current architecture](architecture.md); and the baseline decisions specified below. This plan uses the November 12 module layout, not the older GA plan's combined `experiments.py`/`plots.py` layout.
+**Spec:** [Implementation overview](implementation_overview.md), Sections 3-5.1 and 8-12; [current architecture](../architecture.md); and the baseline decisions specified below. This plan uses the November 12 module layout, not the older GA plan's combined `experiments.py`/`plots.py` layout.
 
 **Status:** Implemented and verified. See [execution progress](ba_implementation_progress.md) for test evidence, the ten-run demonstration, final review, and follow-up code cleanup. The root GA-only configuration remains unchanged.
 
@@ -39,8 +39,8 @@ The original continuous BA provides frequency/velocity updates, local proposals,
 
 Supporting local sources:
 
-- [Al-Asadi and Al-Mamory (2023)](related_works/An%20Improved%20BAT%20Algorithm%20Using%20Density-Based%20Clustering.pdf), PDF pp. 4-6: baseline BA description; its clustering/chaotic enhancements are excluded.
-- [Wu et al. (2025)](related_works/Gene%20expression%20data%20mining%20hybrid%20biclustering%20improved%20GA%20and%20BA.pdf), PDF p. 4, Eq. (3): V-shaped transfer. Use the same transfer family for a future IBA comparison, while excluding its dynamic inertia and extra mutation.
+- [Al-Asadi and Al-Mamory (2023)](../related_works/An%20Improved%20BAT%20Algorithm%20Using%20Density-Based%20Clustering.pdf), PDF pp. 4-6: baseline BA description; its clustering/chaotic enhancements are excluded.
+- [Wu et al. (2025)](../related_works/Gene%20expression%20data%20mining%20hybrid%20biclustering%20improved%20GA%20and%20BA.pdf), PDF p. 4, Eq. (3): V-shaped transfer. Use the same transfer family for a future IBA comparison, while excluding its dynamic inertia and extra mutation.
 - [Mirjalili et al., Binary bat algorithm](https://doi.org/10.1007/s00521-013-1525-5) is a reference for the binary-BA family; this plan does not assert that the project-specific rules below exactly reproduce it.
 
 Two possible implementations were considered: continuous latent positions followed by binary thresholding, or Boolean positions with velocity-controlled bit flips. **Recommend the latter** because it preserves the GA representation and matches the overview's proposed shared transfer mechanism for BA/IBA. The choices below define that proposed baseline completely so they can be reviewed before execution.

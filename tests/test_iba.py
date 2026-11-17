@@ -64,14 +64,14 @@ def test_iba_disabled_operators_match_ba(ba_config, iba_config, budget):
 @pytest.mark.parametrize("budget,expected", [(6, []), (7, [(1, 1)]), (13, [(1, 2), (2, 2)])])
 def test_iba_inertia_uses_reachable_sweeps(iba_config, monkeypatch, budget, expected):
     data, _ = make_synthetic(seed=42)
-    schedule = iba.inertia_weight
+    schedule = ba.inertia_weight
     observed = []
 
     def record(sweep, total_sweeps, **kwargs):
         observed.append((sweep, total_sweeps))
         return schedule(sweep, total_sweeps, **kwargs)
 
-    monkeypatch.setattr(iba, "inertia_weight", record)
+    monkeypatch.setattr(ba, "inertia_weight", record)
     result = iba.IBA(
         {
             **iba_config,
@@ -104,7 +104,7 @@ def test_iba_scales_previous_velocity_and_skips_disabled_mutation(
         pytest.fail("Disabled mutation should never be called")
 
     monkeypatch.setattr(ba, "propose_global", proposal)
-    monkeypatch.setattr(iba, "bit_flip_mutation", forbidden, raising=False)
+    monkeypatch.setattr(ba, "bit_flip_mutation", forbidden)
     result = iba.IBA(
         {
             **iba_config,

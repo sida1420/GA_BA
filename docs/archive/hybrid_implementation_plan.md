@@ -125,7 +125,7 @@ Accept duplicate binary masks and count each evaluation. Record the initializati
 | `src/iga_iba/algorithms/hybrid.py` | Alternation, bat-state reconciliation, Logistic masks, and hybrid result |
 | `src/iga_iba/config.py`, `experiments.py` | Hybrid validation, resolution, registration, and effective settings |
 | `tests/test_search_state.py`, `tests/test_hybrid.py`, existing optimizer/config/CLI tests | Evaluator, handoff, compatibility, budget, and artifact checks |
-| `configs/hybrid_comparison.toml`, `README.md`, `docs/architecture.md`, `docs/hybrid_implementation_progress.md` | Runnable comparison, usage, and evidence |
+| `configs/hybrid_comparison.toml`, `README.md`, `docs/architecture.md`, `docs/archive/hybrid_implementation_progress.md` | Runnable comparison, usage, and evidence |
 
 Define these internal contracts before extracting the loops:
 

@@ -90,5 +90,5 @@ side by side. After the reporting change, 46 focused tests and Ruff checks
 passed. Both reports rebuilt again with optimizer calls blocked, and the
 earlier report still matches byte-for-byte.
 
-[Shared report](../results/optimizer_study/original_iba_novelty/report.html)
-[Verification evidence](../results/optimizer_study/original_iba_novelty/artifact_audit.json)
+[Shared report](../../results/optimizer_study/original_iba_novelty/report.html)
+[Verification evidence](../../results/optimizer_study/original_iba_novelty/artifact_audit.json)

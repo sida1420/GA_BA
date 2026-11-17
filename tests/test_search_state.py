@@ -48,8 +48,21 @@ def test_context_counts_invalid_and_duplicate_masks(expression_data, ga_config):
     assert ctx.history[0].scores == {"valid_count": 0.0, "phase": 0.0, "cycle": 0.0}
 
 
-def test_genetic_step_provenance_for_partial_generation(expression_data, ga_config):
-    from iga_iba.algorithms.ga import genetic_step
+def test_temporary_evaluation_cap_restores_outer_limit_after_error(expression_data, ga_config):
+    ctx = base.SearchContext(
+        expression_data, {**ga_config, "max_evaluations": 3}, np.random.default_rng(2)
+    )
+    mask = np.ones(6, dtype=bool)
+    with pytest.raises(ValueError, match="Evaluation budget exhausted"), ctx.limit_evaluations(1):
+        ctx.evaluate(mask)
+        ctx.evaluate(mask)
+    assert ctx.evaluations == 1 and ctx.remaining == 2
+    ctx.evaluate(mask)
+    assert ctx.evaluations == 2 and ctx.remaining == 1
+
+
+def test_genetic_step_provenance_for_partial_generation(expression_data, ga_config, monkeypatch):
+    from iga_iba.algorithms import iga
 
     ctx = base.SearchContext(
         expression_data, {**ga_config, "max_evaluations": 8}, np.random.default_rng(0)
@@ -60,7 +73,8 @@ def test_genetic_step_provenance_for_partial_generation(expression_data, ga_conf
     def prepare(masks, costs, rng):
         return lambda: ((masks[0].copy(), masks[0].copy()), (0.0, 0.0))
 
-    result = genetic_step(pop, ctx, elite_count=2, prepare_mating=prepare)
+    monkeypatch.setattr(iga, "_prepare_mating", lambda cfg, *args, **kwargs: prepare(*args))
+    result = iga.genetic_step(pop, ctx, cfg={**ga_config, "elite_count": 2})
     assert result.source_indices == (*order[:2], None, None, *order[:2])
     assert len(result.population.masks) == 6 and ctx.evaluations == 8
     for mask in result.population.masks:

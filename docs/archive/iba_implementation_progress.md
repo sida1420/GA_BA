@@ -26,7 +26,7 @@ Forty successful runs used two 40-by-12 synthetic matrices, dataset seeds 42 and
 
 Lower cost is better. Paired cost differences within `1e-12` count as ties. These initial settings were evaluated on the project's synthetic generator. The runs overlapped the test suite, so their saved runtime values reflect concurrent work.
 
-[Shared report](../results/ba_iba_demo/report.html), [all 40 per-seed rows](../results/ba_iba_ablation/summary.csv), and [exact experiment configs](../results/ba_iba_ablation/configs).
+[Shared report](../../results/ba_iba_demo/report.html), [all 40 per-seed rows](../../results/ba_iba_ablation/summary.csv), and [exact experiment configs](../../results/ba_iba_ablation/configs).
 
 ## Diagnostic measurements
 
@@ -43,7 +43,7 @@ Separate instrumented runs checked dataset 42 / optimizer seed 1 and dataset 123
 | 123 / 4 | Mutation only | 7,019 | 5,055 | 9,723 |
 | 123 / 4 | Both | 3,622 | 5,014 | 9,746 |
 
-Extra mutation was called exactly 9,950 times per enabled run, once for each proposal after the 50 initialization evaluations. Mutation-only evaluated more distinct masks in both diagnostic cases. Inertia-only evaluated fewer and reached a lower cost in both cases. The matched experiment shows that the combined operator result varies by seed. [Diagnostic counts](../results/ba_iba_ablation/diagnostic.csv)
+Extra mutation was called exactly 9,950 times per enabled run, once for each proposal after the 50 initialization evaluations. Mutation-only evaluated more distinct masks in both diagnostic cases. Inertia-only evaluated fewer and reached a lower cost in both cases. The matched experiment shows that the combined operator result varies by seed. [Diagnostic counts](../../results/ba_iba_ablation/diagnostic.csv)
 
 ## Final verification
 

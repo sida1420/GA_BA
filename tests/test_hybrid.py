@@ -3,7 +3,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 
-from iga_iba.algorithms import hybrid, iba, iga
+from iga_iba.algorithms import ba, hybrid, iba, iga
 from iga_iba.algorithms.ba import BatState
 from iga_iba.config import validate_hybrid_settings
 from iga_iba.data import make_synthetic
@@ -329,13 +329,21 @@ def test_hybrid_budget_phases_and_reproducibility(hybrid_config, budget, counts)
     assert sum(first.metadata["phase_evaluations"].values()) == budget
 
 
-def test_bat_state_reconciliation_copies_survivors_resets_children():
+def test_genetic_handoff_copies_survivor_state_and_resets_children():
+    from iga_iba.algorithms.base import Population
+    from iga_iba.algorithms.iga import GeneticStepResult
+
     old = BatState(
         np.arange(24, dtype=float).reshape(4, 6),
         np.array([0.1, 0.2, 0.3, 0.4]),
         np.array([0.5, 0.6, 0.7, 0.8]),
     )
-    new = hybrid.reconcile_bat_state(old, (2, None, 0, None), loudness_initial=0.9)
+    parents = Population([], [])
+    generation = GeneticStepResult(Population([], []), (2, None, 0, None))
+    population, new = hybrid.apply_genetic_handoff(
+        parents, old, generation, policy="retain_survivors_reset_new", loudness_initial=0.9
+    )
+    assert population is generation.population
     np.testing.assert_array_equal(
         new.velocities, [old.velocities[2], np.zeros(6), old.velocities[0], np.zeros(6)]
     )
@@ -399,12 +407,12 @@ def test_logistic_known_sequence_resampling_and_duplicate_binary_masks():
 @pytest.mark.parametrize("kind", ["swap", "insertion", "swap_insertion"])
 def test_paper_mutation_is_reproducible_permutation_and_does_not_alias(kind):
     mask = np.array([1, 0, 1, 1, 0, 0], dtype=bool)
-    first = hybrid.permutation_mutation(mask, np.random.default_rng(2), 1, kind=kind)
-    second = hybrid.permutation_mutation(mask, np.random.default_rng(2), 1, kind=kind)
+    first = iga.permutation_mutation(mask, np.random.default_rng(2), 1, kind=kind)
+    second = iga.permutation_mutation(mask, np.random.default_rng(2), 1, kind=kind)
     np.testing.assert_array_equal(first, second)
     assert first.sum() == mask.sum() and not np.shares_memory(first, mask)
     np.testing.assert_array_equal(
-        hybrid.permutation_mutation(mask, np.random.default_rng(3), 0, kind=kind), mask
+        iga.permutation_mutation(mask, np.random.default_rng(3), 0, kind=kind), mask
     )
 
 
@@ -514,16 +522,18 @@ def test_actual_handoff_and_reachable_inertia_horizon(hybrid_config, monkeypatch
     for name in ("iga", "iba"):
         cfg[name]["max_evaluations"] = 17
     data, _ = make_synthetic(seed=42)
-    bat, genetic, inertia = module.bat_step, module.genetic_step, iba.inertia_weight
+    bat, genetic, inertia = module.bat_step, module.genetic_step, ba.inertia_weight
     previous = {}
     schedule_calls = []
 
     def observe_bat(pop, state, context, **kwargs):
         if kwargs["sweep"] == 2:
             assert pop is previous["generation"].population
-            expected = module.reconcile_bat_state(
+            _, expected = module.apply_genetic_handoff(
+                previous["population"],
                 previous["bat"],
-                previous["generation"].source_indices,
+                previous["generation"],
+                policy=cfg["state_policy"],
                 loudness_initial=cfg["iba"]["loudness_initial"],
             )
             for key in ("velocities", "loudness", "pulse_rates"):
@@ -548,7 +558,7 @@ def test_actual_handoff_and_reachable_inertia_horizon(hybrid_config, monkeypatch
 
     monkeypatch.setattr(module, "bat_step", observe_bat)
     monkeypatch.setattr(module, "genetic_step", observe_genetic)
-    monkeypatch.setattr(iba, "inertia_weight", observe_inertia)
+    monkeypatch.setattr(ba, "inertia_weight", observe_inertia)
     module.HybridIGAIBA(cfg).optimize(data, seed=0)
     assert schedule_calls == [(1, 2), (2, 2)]
 
@@ -575,17 +585,17 @@ def test_equation_four_uses_proposal_flip_and_best_fallback():
     mask = np.array([True, False, False, True])
     best = np.array([False, False, True, True])
     np.testing.assert_array_equal(
-        hybrid.best_guided_mutation(mask, best, np.random.default_rng(0), probability=0), best
+        iba.best_guided_mutation(mask, best, np.random.default_rng(0), probability=0), best
     )
     np.testing.assert_array_equal(
-        hybrid.best_guided_mutation(mask, best, np.random.default_rng(0), probability=1), ~mask
+        iba.best_guided_mutation(mask, best, np.random.default_rng(0), probability=1), ~mask
     )
 
     class Draws:
         def random(self, shape):
             return np.array([0.1, 0.8, 0.2, 0.9])
 
-    result = hybrid.best_guided_mutation(mask, best, Draws(), probability=0.5)
+    result = iba.best_guided_mutation(mask, best, Draws(), probability=0.5)
     np.testing.assert_array_equal(result, [False, False, True, True])
     assert not np.shares_memory(result, best)
 
@@ -638,10 +648,10 @@ def test_swap_and_insertion_match_hand_computed_example():
 
     mask = np.array([1, 0, 1, 0, 0, 1], dtype=bool)
     np.testing.assert_array_equal(
-        hybrid.permutation_mutation(mask, Draws(), 1, kind="swap"), [0, 0, 1, 0, 1, 1]
+        iga.permutation_mutation(mask, Draws(), 1, kind="swap"), [0, 0, 1, 0, 1, 1]
     )
     np.testing.assert_array_equal(
-        hybrid.permutation_mutation(mask, Draws(), 1, kind="insertion"), [0, 1, 0, 0, 1, 1]
+        iga.permutation_mutation(mask, Draws(), 1, kind="insertion"), [0, 1, 0, 0, 1, 1]
     )
 
 
@@ -660,7 +670,7 @@ def test_hybrid_can_recover_invalid_initial_population(hybrid_config, monkeypatc
         hybrid, "logistic_masks", lambda size, length, rng: (bad.copy() for _ in range(size))
     )
     monkeypatch.setattr(
-        hybrid, "best_guided_mutation", lambda mask, *args, **kwargs: np.ones_like(mask)
+        ba, "best_guided_mutation", lambda mask, *args, **kwargs: np.ones_like(mask)
     )
     result = hybrid.HybridIGAIBA(cfg).optimize(data, seed=0)
     assert result.history[0].scores["valid_count"] == 0

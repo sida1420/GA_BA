@@ -6,7 +6,7 @@ from numpy.typing import NDArray
 from .types import Bicluster
 
 
-def _dimensions(n_genes: int, n_conditions: int) -> None:
+def _validate_dimensions(n_genes: int, n_conditions: int) -> None:
     if any(
         isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < 1
         for x in (n_genes, n_conditions)
@@ -14,13 +14,9 @@ def _dimensions(n_genes: int, n_conditions: int) -> None:
         raise ValueError("Matrix dimensions must be positive integers")
 
 
-def encode(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> NDArray[np.bool_]:
-    _dimensions(n_genes, n_conditions)
-    mask = np.zeros(n_genes + n_conditions, dtype=bool)
-    for indices, size, offset in (
-        (bicluster.rows, n_genes, 0),
-        (bicluster.columns, n_conditions, n_genes),
-    ):
+def validate_bicluster_indices(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> None:
+    _validate_dimensions(n_genes, n_conditions)
+    for indices, size in ((bicluster.rows, n_genes), (bicluster.columns, n_conditions)):
         if any(
             isinstance(i, (bool, np.bool_))
             or not isinstance(i, (int, np.integer))
@@ -29,13 +25,20 @@ def encode(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> NDArray[
             for i in indices
         ) or len(set(indices)) != len(indices):
             raise ValueError("Bicluster indices must be unique integers within matrix bounds")
-        for index in indices:
-            mask[offset + index] = True
+
+
+def encode(bicluster: Bicluster, *, n_genes: int, n_conditions: int) -> NDArray[np.bool_]:
+    validate_bicluster_indices(bicluster, n_genes=n_genes, n_conditions=n_conditions)
+    mask = np.zeros(n_genes + n_conditions, dtype=bool)
+    for index in bicluster.rows:
+        mask[index] = True
+    for index in bicluster.columns:
+        mask[n_genes + index] = True
     return mask
 
 
-def decode(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) -> Bicluster:
-    _dimensions(n_genes, n_conditions)
+def _validate_mask(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) -> None:
+    _validate_dimensions(n_genes, n_conditions)
     if (
         not isinstance(mask, np.ndarray)
         or mask.dtype != np.bool_
@@ -43,6 +46,10 @@ def decode(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) -> Biclu
         or len(mask) != n_genes + n_conditions
     ):
         raise ValueError("Mask must be a one-dimensional Boolean gene/condition vector")
+
+
+def decode(mask: NDArray[np.bool_], *, n_genes: int, n_conditions: int) -> Bicluster:
+    _validate_mask(mask, n_genes=n_genes, n_conditions=n_conditions)
     return Bicluster(
         tuple(int(i) for i in np.flatnonzero(mask[:n_genes])),
         tuple(int(i) for i in np.flatnonzero(mask[n_genes:])),
@@ -58,7 +65,7 @@ def repair(
     min_columns: int,
     rng: np.random.Generator,
 ) -> NDArray[np.bool_]:
-    decode(mask, n_genes=n_genes, n_conditions=n_conditions)
+    _validate_mask(mask, n_genes=n_genes, n_conditions=n_conditions)
     result = mask.copy()
     for segment, minimum in ((result[:n_genes], min_rows), (result[n_genes:], min_columns)):
         if (

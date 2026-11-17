@@ -14,9 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import validate_hybrid_settings
+from .config import validate_cooperative_settings, validate_hybrid_settings
 from .data import validate_expression
-from .encoding import encode
+from .encoding import validate_bicluster_indices
 from .hybrid_schedule import (
     ALTERNATING_HYBRID,
     FIXED_BUDGET_HYBRID,
@@ -139,8 +139,7 @@ def validate_result(result: OptimizationResult) -> None:
             raise ValueError("Invalid dataset shape")
         obj = meta["objective"]
         if (
-            set(obj) != set(objective_settings(obj))
-            or obj != objective_settings(obj)
+            obj != objective_settings(obj)
             or not all(_number(obj[k]) for k in ("m1", "m2", "variance_epsilon"))
             or obj["m1"] == 0
             or obj["m2"] == 0
@@ -149,7 +148,7 @@ def validate_result(result: OptimizationResult) -> None:
         if len(result.biclusters) != 1:
             raise ValueError("Schema v1 requires one best bicluster")
         bic = result.biclusters[0]
-        encode(bic, n_genes=shape[0], n_conditions=shape[1])
+        validate_bicluster_indices(bic, n_genes=shape[0], n_conditions=shape[1])
         if len(bic.rows) < 2 or len(bic.columns) < 2:
             raise ValueError("Bicluster is too small")
         best = ObjectiveScore(**meta["best_score"])
@@ -176,6 +175,7 @@ def validate_result(result: OptimizationResult) -> None:
         if meta["evaluations"] > meta["settings"]["max_evaluations"] or meta["stop_reason"] not in (
             "max_evaluations",
             "max_generations",
+            "stagnation",
         ):
             raise ValueError("Invalid stop reason or evaluation budget")
         previous_evaluations, previous_time, previous_best = 0, 0.0, np.inf
@@ -190,7 +190,13 @@ def validate_result(result: OptimizationResult) -> None:
                 or not isinstance(point.scores, dict)
                 or "valid_count" not in point.scores
                 or not all(_number(v, -np.inf) for v in point.scores.values())
-                or not 0 <= point.scores["valid_count"] <= meta["settings"]["population_size"]
+                or not 0
+                <= point.scores["valid_count"]
+                <= (
+                    meta.get("population_capacity", 0)
+                    if meta.get("variant") == "cooperative_iga_iba_v1"
+                    else meta["settings"]["population_size"]
+                )
             ):
                 raise ValueError("Invalid convergence history")
             if "best_cost" in point.scores:
@@ -206,7 +212,9 @@ def validate_result(result: OptimizationResult) -> None:
             or not np.isclose(previous_best, best.cost, rtol=1e-10, atol=1e-12)
         ):
             raise ValueError("Final history and result disagree")
-        if meta["algorithm"] == "hybrid" or meta.get("variant") in (
+        if meta.get("variant") == "cooperative_iga_iba_v1":
+            _validate_cooperative_history(result, shape)
+        elif meta["algorithm"] == "hybrid" or meta.get("variant") in (
             ALTERNATING_HYBRID,
             FIXED_BUDGET_HYBRID,
             STAGNATION_HYBRID,
@@ -214,6 +222,141 @@ def validate_result(result: OptimizationResult) -> None:
             _validate_hybrid_history(result, shape)
     except (TypeError, KeyError, AttributeError, OverflowError) as error:
         raise ValueError("Malformed result record") from error
+
+
+def _validate_cooperative_history(result: OptimizationResult, shape: tuple[int, int]) -> None:
+    meta = result.metadata
+    cfg = validate_cooperative_settings(meta["settings"], shape)
+    sizes = {name: cfg[name]["population_size"] for name in ("iba", "iga")}
+    capacity = sum(sizes.values())
+    phases = meta.get("phase_evaluations", {})
+    components = meta.get("component_evaluations", {})
+    if (
+        meta["algorithm"] != "hybrid"
+        or meta.get("population_capacity") != capacity
+        or set(phases) != {"initialization", "iba", "iga"}
+        or set(components) != {"iba", "iga"}
+        or not all(_integer(v) for v in (*phases.values(), *components.values()))
+        or phases["initialization"] != capacity
+        or sum(phases.values()) != meta["evaluations"]
+        or any(components[name] != sizes[name] + phases[name] for name in sizes)
+        or result.history[0].evaluations != capacity
+        or result.history[0].scores.get("phase") != 0
+        or not _integer(meta.get("completed_rounds"))
+        or meta.get("winner") not in sizes
+        or meta.get("rng_streams") != {"iba": [meta["seed"], 0], "iga": [meta["seed"], 1]}
+    ):
+        raise ValueError("Cooperative counters or population settings disagree")
+    actual = {"iba": 0, "iga": 0}
+    completed = {"iba": 0, "iga": 0}
+    cycles = {}
+    bat_ranges = {}
+    step_sizes = {"iba": sizes["iba"], "iga": sizes["iga"] - cfg["iga"]["elite_count"]}
+    round_steps = {"iba": cfg["iba_sweeps_per_round"], "iga": cfg["iga_generations_per_round"]}
+    previous = capacity
+    for point in result.history[1:]:
+        phase = point.scores.get("phase")
+        cycle = point.scores.get("cycle", -1)
+        if phase not in (1, 2) or cycle != int(cycle) or not 1 <= cycle <= cfg["max_generations"]:
+            raise ValueError("Cooperative checkpoint has invalid phase or round")
+        name = "iba" if phase == 1 else "iga"
+        spent = point.evaluations - previous
+        if not 1 <= spent <= step_sizes[name]:
+            raise ValueError("Cooperative step work is invalid")
+        if spent < step_sizes[name] and point is not result.history[-1]:
+            raise ValueError("Cooperative interrupted step must terminate the history")
+        cycle_counts = cycles.setdefault(int(cycle), {"iba": 0, "iga": 0})
+        if name == "iba" and cycle_counts["iga"]:
+            raise ValueError("Cooperative bat work follows genetic work in the same round")
+        if name == "iga" and cycle_counts["iba"] != cfg["iba_sweeps_per_round"]:
+            raise ValueError("Cooperative genetic work starts before a complete bat block")
+        actual[name] += spent
+        completed[name] += spent == step_sizes[name]
+        cycle_counts[name] += spent == step_sizes[name]
+        if cycle_counts[name] > round_steps[name]:
+            raise ValueError("Cooperative round exceeds its phase step limit")
+        if name == "iba":
+            start, _ = bat_ranges.get(int(cycle), (previous, previous))
+            bat_ranges[int(cycle)] = (start, point.evaluations)
+        if (
+            point.scores.get("iba_sweeps") != completed["iba"]
+            or point.scores.get("iga_generations") != completed["iga"]
+        ):
+            raise ValueError("Cooperative checkpoint completed-step counts disagree")
+        previous = point.evaluations
+    if any(actual[name] != phases[name] for name in sizes):
+        raise ValueError("Cooperative phase history disagrees with counters")
+    full_rounds = sum(counts == round_steps for counts in cycles.values())
+    if (
+        not _integer(meta.get("iba_sweeps"))
+        or not _integer(meta.get("iga_generations"))
+        or meta["iba_sweeps"] != completed["iba"]
+        or meta["iga_generations"] != completed["iga"]
+        or meta["completed_rounds"] != full_rounds
+        or sorted(cycles) != list(range(1, len(cycles) + 1))
+        or any(counts != round_steps for index, counts in cycles.items() if index != len(cycles))
+    ):
+        raise ValueError("Cooperative completed work disagrees with checkpoints")
+    blocks = meta.get("bat_blocks")
+    if not isinstance(blocks, list) or len(blocks) != len(bat_ranges):
+        raise ValueError("Cooperative bat-block records disagree with checkpoints")
+    original_fields = {"round", "start_guide", "best_before", "best_after"}
+    extended_fields = original_fields | {"start_evaluations", "end_evaluations", "complete"}
+    for block, (cycle, bounds) in zip(blocks, bat_ranges.items(), strict=True):
+        guide = block.get("start_guide")
+        before, after = block.get("best_before"), block.get("best_after")
+        fields = set(block)
+        extended = fields == extended_fields
+        if (
+            fields not in (original_fields, extended_fields)
+            or block.get("round") != cycle
+            or (extended and (block["start_evaluations"], block["end_evaluations"]) != bounds)
+            or (extended and type(block["complete"]) is not bool)
+            or (
+                extended
+                and block["complete"] != (cycles[cycle]["iba"] == cfg["iba_sweeps_per_round"])
+            )
+            or (guide is None) != (before is None)
+            or (
+                guide is not None
+                and (not isinstance(guide, str) or not re.fullmatch(r"[0-9a-f]{64}", guide))
+            )
+            or (before is not None and not _number(before))
+            or (after is not None and not _number(after))
+            or (before is not None and (after is None or after > before))
+        ):
+            raise ValueError("Cooperative bat-block provenance is invalid")
+    if meta["stop_reason"] == "max_evaluations" and meta["evaluations"] != cfg["max_evaluations"]:
+        raise ValueError("Cooperative evaluation safety stop disagrees with its cap")
+    if (
+        meta["stop_reason"] == "max_generations"
+        and meta["completed_rounds"] != cfg["max_generations"]
+    ):
+        raise ValueError("Cooperative round stop disagrees with its limit")
+    events = meta.get("exchanges")
+    if not isinstance(events, list) or (not cfg["exchange_enabled"] and events):
+        raise ValueError("Cooperative exchange records disagree with configuration")
+    for event in events:
+        if (
+            event.get("direction") not in ("iba_to_iga", "iga_to_iba")
+            or not _integer(event.get("round"), 1)
+            or event["round"] > cfg["max_generations"]
+            or not isinstance(event.get("fingerprint"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", event["fingerprint"])
+            or not _number(event.get("candidate_cost"))
+            or type(event.get("population_accepted")) is not bool
+            or type(event.get("archive_accepted")) is not bool
+        ):
+            raise ValueError("Cooperative exchange record is invalid")
+        before, after = event.get("receiver_before"), event.get("receiver_after")
+        if after is not None and not _number(after):
+            raise ValueError("Cooperative exchange result is invalid")
+        if before is not None and (not _number(before) or after is None or after > before):
+            raise ValueError("Cooperative exchange worsens the archive")
+        if event["archive_accepted"] and (
+            after != event["candidate_cost"] or (before is not None and after >= before)
+        ):
+            raise ValueError("Cooperative archive acceptance disagrees with scores")
 
 
 def _validate_hybrid_history(result: OptimizationResult, shape: tuple[int, int]) -> None:
@@ -372,13 +515,12 @@ def load_experiment(directory: Path) -> tuple[ExpressionData, list[OptimizationR
             raise ValueError("Saved solution is not feasible for saved data")
         for key, value in asdict(score).items():
             saved = meta["best_score"][key]
-            if (
-                type(value) is float
-                and (
-                    not isinstance(saved, (int, float))
-                    or not np.isclose(value, saved, rtol=1e-10, atol=1e-12)
-                )
-            ) or (type(value) is not float and value != saved):
+            matches = (
+                np.isclose(value, saved, rtol=1e-10, atol=1e-12)
+                if type(value) is float
+                else value == saved
+            )
+            if not matches:
                 raise ValueError("Saved objective components disagree with actual data")
         results.append(result)
     return data, results, manifest

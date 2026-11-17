@@ -62,6 +62,24 @@ def test_convergence_uses_step_alignment_and_stops_aggregate_at_shortest_run(
     assert "lower is better" in axis.get_ylabel().lower()
 
 
+def test_disjoint_seed_histories_keep_their_actual_endpoints(shared_results, tmp_path, figures):
+    from dataclasses import replace
+
+    runs = deepcopy(shared_results[:2])
+    runs[1].history = [
+        replace(runs[1].history[0], evaluations=30),
+        replace(runs[1].history[-1], evaluations=40),
+    ]
+    runs[1].metadata["evaluations"] = 40
+    runs[1].metadata["settings"]["max_evaluations"] = 40
+    plots.plot_convergence(runs, tmp_path)
+    axis = figures[0].axes[0]
+    assert len(axis.lines) == 2 and not axis.collections
+    np.testing.assert_array_equal(axis.lines[0].get_xdata(), [6, 10, 25])
+    np.testing.assert_array_equal(axis.lines[1].get_xdata(), [30, 40])
+    assert [text.get_text() for text in axis.get_legend().get_texts()] == ["ga"]
+
+
 def test_palette_is_stable_under_input_reordering(shared_results, tmp_path, figures):
     plots.plot_convergence(shared_results, tmp_path / "one")
     first = {

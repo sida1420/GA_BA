@@ -237,3 +237,24 @@ def test_enabled_iba_requires_its_section(ba_iba_config):
     ba_iba_config.write_text(text)
     with pytest.raises(ValueError, match="Missing settings section"):
         load_config(ba_iba_config)
+
+
+def test_cooperative_resolution_does_not_mutate_or_alias_config():
+    from copy import deepcopy
+    from pathlib import Path
+
+    from iga_iba.config import resolved_settings
+
+    path = Path(__file__).resolve().parents[1] / "configs/hybrid_cooperative.toml"
+    config = load_config(path)
+    original = deepcopy(config)
+    for shape in (None, (40, 12), (256, 6)):
+        settings = resolved_settings(config, shape, algorithm="hybrid")
+        assert config == original
+        expected_rate = 0.5 if shape is None else 1 / sum(shape)
+        assert settings["iba"]["mutation_probability"] == expected_rate
+        assert settings["iga"]["mutation_probability"] == expected_rate
+        assert settings["iga"]["population_size"] == config["hybrid"]["iga_population_size"]
+        settings["iba"]["inertia_horizon"] = 1
+        settings["iga"]["mutation_probability"] = 0
+        assert config == original

@@ -72,6 +72,6 @@ passed after the guard was added.
 
 The report rebuilt with every optimizer entry point blocked. All seven
 embedded images and four PNG/SVG convergence pairs passed verification.
-[Artifact audit](../results/optimizer_study/hybrid_mutation_scaling/artifact_audit.json)
+[Artifact audit](../../results/optimizer_study/hybrid_mutation_scaling/artifact_audit.json)
 
-[Shared convergence, heatmaps and results](../results/optimizer_study/hybrid_mutation_scaling/report.html)
+[Shared convergence, heatmaps and results](../../results/optimizer_study/hybrid_mutation_scaling/report.html)

@@ -1,4 +1,4 @@
-"""Binary BA baseline with documented velocity, local-search, and archive rules."""
+"""Binary BA and the shared sweep used by IBA and the hybrids."""
 
 import math
 from collections.abc import Callable, Mapping
@@ -7,14 +7,25 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from iga_iba.config import validate_ba_settings, validate_nonnegative_number, validate_probability
+from iga_iba.config import (
+    validate_ba_settings,
+    validate_inertia_bounds,
+    validate_nonnegative_number,
+    validate_probability,
+)
 from iga_iba.data import validate_expression
 from iga_iba.types import ExpressionData, ObjectiveScore, OptimizationResult
 
-from .base import Mask, Optimizer, Population, SearchContext, logistic_masks, seeded_rng
-
-ProposalMutation = Callable[[Mask, np.random.Generator], Mask]
-GuidedMutation = Callable[[Mask, Mask, np.random.Generator], Mask]
+from .base import (
+    Mask,
+    Optimizer,
+    Population,
+    SearchContext,
+    StagnationTracker,
+    logistic_masks,
+    seeded_rng,
+)
+from .iga import bit_flip_mutation
 
 
 def _validate_mask(mask: NDArray[np.bool_]) -> None:
@@ -22,14 +33,18 @@ def _validate_mask(mask: NDArray[np.bool_]) -> None:
         raise ValueError("BA position must be a nonempty Boolean vector")
 
 
-def transfer_probability(velocity: NDArray[np.float64]) -> NDArray[np.float64]:
-    """V-shaped arctangent transfer, evaluated without multiplying huge velocities."""
+def _validate_velocity(velocity: NDArray[np.float64]) -> None:
     if (
         not isinstance(velocity, np.ndarray)
         or velocity.dtype.kind != "f"
         or not np.isfinite(velocity).all()
     ):
         raise ValueError("BA velocity must contain finite floating-point values")
+
+
+def transfer_probability(velocity: NDArray[np.float64]) -> NDArray[np.float64]:
+    """V-shaped arctangent transfer, evaluated without multiplying huge velocities."""
+    _validate_velocity(velocity)
     return (2 / np.pi) * np.abs(np.arctan2(velocity, 2 / np.pi))
 
 
@@ -44,7 +59,7 @@ def propose_global(
 ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
     _validate_mask(mask)
     _validate_mask(best)
-    transfer_probability(velocity)
+    _validate_velocity(velocity)
     if mask.shape != best.shape or velocity.shape != mask.shape:
         raise ValueError("BA mask, velocity and best shapes must match")
     frequency = validate_nonnegative_number(frequency, name="BA frequency")
@@ -98,6 +113,57 @@ def update_acoustics(
     return loudness * alpha, pulse_rate_max * -math.expm1(-exponent)
 
 
+def _validate_sweep(sweep: int, total_sweeps: int) -> None:
+    if type(sweep) is not int or type(total_sweeps) is not int or not 1 <= sweep <= total_sweeps:
+        raise ValueError("IBA sweep must be between one and the total number of sweeps")
+
+
+def inertia_weight(
+    sweep: int, total_sweeps: int, *, inertia_max: float, inertia_min: float
+) -> float:
+    """Return the bounded arctangent weight for a one-based sweep."""
+    _validate_sweep(sweep, total_sweeps)
+    lower, upper = validate_inertia_bounds(inertia_min, inertia_max)
+    if sweep == 1:
+        return upper
+    if sweep == total_sweeps:
+        return lower
+    progress = (sweep - 1) / (total_sweeps - 1)
+    return upper - (upper - lower) * (math.atan(4 * progress) / math.atan(4))
+
+
+def paper_inertia_weight(
+    sweep: int, total_sweeps: int, *, inertia_max: float, inertia_min: float
+) -> float:
+    """Printed Eq. (2), without normalizing arctan; bounds name parameters only."""
+    _validate_sweep(sweep, total_sweeps)
+    lower, upper = validate_inertia_bounds(inertia_min, inertia_max)
+    return upper - (upper - lower) * math.atan(4 * (sweep / total_sweeps))
+
+
+def _sweep_inertia(cfg: Mapping[str, object], sweep: int, total_sweeps: int) -> float:
+    schedule = cfg.get("inertia_schedule", "fixed")
+    if schedule == "fixed":
+        return 1.0
+    if schedule == "paper_arctan":
+        formula = paper_inertia_weight
+        default_horizon = cfg["max_generations"]
+    else:
+        formula = inertia_weight
+        default_horizon = total_sweeps
+    # An explicit horizon stays fixed when the hybrid changes bat work.
+    horizon = cfg.get("inertia_horizon", default_horizon)
+    return formula(sweep, horizon, inertia_min=cfg["inertia_min"], inertia_max=cfg["inertia_max"])
+
+
+def best_guided_mutation(
+    mask: Mask, best: Mask, rng: np.random.Generator, *, probability: float
+) -> Mask:
+    """Eq. (4): flip proposal bits with probability pm, otherwise copy best bits."""
+    probability = validate_probability(probability)
+    return np.where(rng.random(mask.shape) < probability, ~mask, best)
+
+
 class BA(Optimizer):
     """Project baseline binary_v_atan_v1, with an independent best-evaluated archive.
 
@@ -118,11 +184,8 @@ def _run_bat_search(
     cfg: Mapping[str, object],
     algorithm: str,
     variant: str,
-    inertia_for_sweep: Callable[[int, int], float] | None = None,
-    mutate_proposal: ProposalMutation | None = None,
-    mutate_guided: GuidedMutation | None = None,
 ) -> OptimizationResult:
-    """Run the counted bat search with optional IBA operators."""
+    """Run the standalone bat search through its configured stopping rules."""
 
     context = SearchContext(data, cfg, seeded_rng(seed))
     size = cfg["population_size"]
@@ -135,22 +198,34 @@ def _run_bat_search(
     population = context.initialize(masks)
     state = make_bat_state(size, length, loudness_initial=cfg["loudness_initial"])
     context.checkpoint(population)
+    tracker = (
+        StagnationTracker(cfg["stagnation_patience"]) if "stagnation_patience" in cfg else None
+    )
+    if tracker is not None:
+        tracker.update(None if context.best_score is None else context.best_score.cost)
     total_sweeps = min(cfg["max_generations"], (context.remaining + size - 1) // size)
     if total_sweeps > cfg.get("inertia_horizon", total_sweeps):
         raise ValueError("IBA inertia_horizon is shorter than the reachable sweep count")
-    for generation in range(1, total_sweeps + 1):
+    for sweep in range(1, total_sweeps + 1):
+        before = context.evaluations
         bat_step(
             population,
             state,
             context,
             cfg=cfg,
-            sweep=generation,
+            sweep=sweep,
             total_sweeps=total_sweeps,
-            inertia_for_sweep=inertia_for_sweep,
-            mutate_proposal=mutate_proposal,
-            mutate_guided=mutate_guided,
         )
         context.checkpoint(population)
+        if (
+            tracker is not None
+            and context.evaluations - before == size
+            and context.remaining
+            and tracker.update(None if context.best_score is None else context.best_score.cost)
+        ):
+            return context.result(
+                seed=seed, algorithm=algorithm, variant=variant, stop_reason="stagnation"
+            )
     return context.result(seed=seed, algorithm=algorithm, variant=variant)
 
 
@@ -189,17 +264,17 @@ def bat_step(
     cfg: Mapping[str, object],
     sweep: int,
     total_sweeps: int,
-    inertia_for_sweep: Callable[[int, int], float] | None = None,
-    mutate_proposal: ProposalMutation | None = None,
-    mutate_guided: GuidedMutation | None = None,
     observe: Callable[[BatDecision], None] | None = None,
 ) -> None:
     """One sequential bat sweep, retaining velocities even when proposals are rejected."""
     positions, scores, rng = population.masks, population.scores, context.rng
-    weight = 1.0 if inertia_for_sweep is None else inertia_for_sweep(sweep, total_sweeps)
+    weight = _sweep_inertia(cfg, sweep, total_sweeps)
+    mutation_rate = cfg.get("mutation_probability", 0.0)
+    guided_mutation = cfg.get("bat_mutation") == "best_guided_flip"
     mean_loudness = float(state.loudness.mean())
     frozen = cfg.get("guide_update", "immediate") == "end_of_sweep"
     acceptance = cfg.get("acceptance", "current_bat")
+    gated = acceptance != "valid_replace"
     start_mask, start_score = context.best_mask, context.best_score
     if frozen and start_mask is None:
         start_mask = positions[0].copy()
@@ -224,36 +299,34 @@ def bat_step(
         )
         if cfg["local_search"] == "best_sparse_flip" and rng.random() > state.pulse_rates[index]:
             candidate = propose_local(guidance, rng, mean_loudness=mean_loudness)
-        if mutate_guided is not None:
-            candidate = mutate_guided(candidate, guidance, rng)
-        elif mutate_proposal is not None:
-            candidate = mutate_proposal(candidate, rng)
+        if guided_mutation:
+            candidate = best_guided_mutation(candidate, guidance, rng, probability=mutation_rate)
+        elif mutation_rate > 0:
+            candidate = bit_flip_mutation(candidate, rng, probability=mutation_rate)
         candidate, score = context.evaluate(candidate)
         current = scores[index]
         threshold = guide_score if guide_score is not None else current
         loudness = float(state.loudness[index])
-        gated = acceptance != "valid_replace"
-        draw = rng.random() if gated else 1.0
-        accepted = (
-            accept_candidate(
+        accepted = score.valid
+        draw = 1.0
+        if gated:
+            draw = rng.random()
+            accepted = accept_candidate(
                 threshold if acceptance == "global_best" else current,
                 score,
                 loudness=loudness,
                 draw=draw,
             )
-            if gated
-            else score.valid
-        )
         if accepted:
             positions[index], scores[index] = candidate.copy(), score
-        if accepted and gated:
-            state.loudness[index], state.pulse_rates[index] = update_acoustics(
-                loudness,
-                alpha=cfg["alpha"],
-                pulse_rate_max=cfg["pulse_rate_max"],
-                gamma=cfg["gamma"],
-                generation=sweep,
-            )
+            if gated:
+                state.loudness[index], state.pulse_rates[index] = update_acoustics(
+                    loudness,
+                    alpha=cfg["alpha"],
+                    pulse_rate_max=cfg["pulse_rate_max"],
+                    gamma=cfg["gamma"],
+                    generation=sweep,
+                )
         if observe is not None:
             improves = score.valid and (not current.valid or score.cost < current.cost)
             observe(

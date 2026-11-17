@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from collections.abc import Sequence
 from pathlib import Path
@@ -15,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 
-from .results import dataset_fingerprint, validate_result
+from .results import canonical_json, dataset_fingerprint, validate_result
 from .types import ExpressionData, OptimizationResult
 
 _COLORS = {
@@ -37,7 +36,7 @@ def _compatible(results: Sequence[OptimizationResult]) -> None:
     for result in results:
         validate_result(result)
     identities = {
-        (r.metadata["dataset_fingerprint"], json.dumps(r.metadata["objective"], sort_keys=True))
+        (r.metadata["dataset_fingerprint"], canonical_json(r.metadata["objective"]))
         for r in results
     }
     if len(identities) > 1:
@@ -85,7 +84,7 @@ def plot_heatmap(
     dpi: int = 150,
     label: str | None = None,
 ) -> list[Path]:
-    _compatible([result])
+    validate_result(result)
     if dataset_fingerprint(data) != result.metadata["dataset_fingerprint"]:
         raise ValueError("Heatmap dataset fingerprint does not match the result")
     bic = result.biclusters[0]
@@ -148,22 +147,19 @@ def plot_convergence(
             key=lambda r: r.metadata["seed"],
         )
         trajectories = []
-        seed_lines = []
         for result in group:
             points = [p for p in result.history if "best_cost" in p.scores]
             x = np.array([p.evaluations for p in points])
             y = np.array([p.scores["best_cost"] / scale for p in points])
             trajectories.append((x, y))
-            seed_lines.extend(
-                ax.step(
-                    x,
-                    y,
-                    where="post",
-                    color=_color(algorithm),
-                    alpha=0.25,
-                    linewidth=1,
-                    label="_nolegend_",
-                )
+            (seed_line,) = ax.step(
+                x,
+                y,
+                where="post",
+                color=_color(algorithm),
+                alpha=0.25,
+                linewidth=1,
+                label="_nolegend_",
             )
         lower = max(x[0] for x, _ in trajectories)
         upper = min(x[-1] for x, _ in trajectories)
@@ -189,7 +185,7 @@ def plot_convergence(
             )
             ax.fill_between(grid, lo, hi, step="post", alpha=0.15, color=_color(algorithm))
         else:
-            seed_lines[0].set_label(algorithm)
+            seed_line.set_label(algorithm)
     ax.set(
         xlabel="Objective evaluations",
         ylabel=(
@@ -204,13 +200,9 @@ def plot_convergence(
 
 def _distribution(axis, results, getter, ylabel: str, title: str) -> None:
     algorithms = sorted({r.metadata["algorithm"] for r in results})
+    ordered = sorted(results, key=lambda r: r.metadata["seed"])
     values = [
-        [
-            getter(r)
-            for r in sorted(results, key=lambda r: r.metadata["seed"])
-            if r.metadata["algorithm"] == name
-        ]
-        for name in algorithms
+        [getter(r) for r in ordered if r.metadata["algorithm"] == name] for name in algorithms
     ]
     scale = _display_scale(value for group in values for value in group)
     if scale != 1:

@@ -9,6 +9,8 @@ dist/
 .ipynb_checkpoints/
 /data/*
 !/data/README.md
+!/data/*_orf256.csv
+!/data/*_orf256.provenance.json
 /results/*
 !/results/README.md
 .env

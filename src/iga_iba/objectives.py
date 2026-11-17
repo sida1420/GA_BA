@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from .encoding import encode
+from .encoding import validate_bicluster_indices
 from .types import Bicluster, ExpressionData, ObjectiveScore
 
 
@@ -39,7 +39,9 @@ def score_bicluster(
     if g < 2 or c < 2:
         return invalid("too_small")
     try:
-        encode(bicluster, n_genes=data.values.shape[0], n_conditions=data.values.shape[1])
+        validate_bicluster_indices(
+            bicluster, n_genes=data.values.shape[0], n_conditions=data.values.shape[1]
+        )
     except ValueError:
         return invalid("invalid_indices")
     block = np.asarray(data.values[np.ix_(bicluster.rows, bicluster.columns)], dtype=np.float64)

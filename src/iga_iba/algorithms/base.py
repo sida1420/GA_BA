@@ -48,13 +48,37 @@ class Population:
     scores: list[ObjectiveScore]
 
 
+class StagnationTracker:
+    """Count complete steps since the last significant accumulated improvement."""
+
+    def __init__(self, patience: int):
+        if type(patience) is not int or patience < 1:
+            raise ValueError("Stagnation patience must be a positive integer")
+        self.patience = patience
+        self.anchor: float | None = None
+        self.stagnant_steps = 0
+
+    def update(self, best_cost: float | None) -> bool:
+        if best_cost is None:
+            return False
+        if self.anchor is None or self.anchor - best_cost > 1e-6 * max(1, abs(self.anchor)):
+            self.anchor = best_cost
+            self.stagnant_steps = 0
+        else:
+            self.stagnant_steps += 1
+        return self.stagnant_steps >= self.patience
+
+
 class SearchContext:
     """One counted evaluator, local random stream, and copied best archive per run."""
 
     def __init__(self, data: ExpressionData, cfg: Mapping[str, object], rng: np.random.Generator):
-        self.data, self.cfg, self.rng = data, dict(cfg), rng
+        self.data = data
+        self.cfg = dict(cfg)
+        self.rng = rng
         self.started = perf_counter()
-        self.dimensions = dict(zip(("n_genes", "n_conditions"), data.values.shape, strict=True))
+        n_genes, n_conditions = data.values.shape
+        self.dimensions = {"n_genes": n_genes, "n_conditions": n_conditions}
         self.evaluations = 0
         self._evaluation_limit = cfg["max_evaluations"]
         self.best_mask: Mask | None = None
@@ -87,15 +111,24 @@ class SearchContext:
             min_columns=self.cfg["min_columns"],
             rng=self.rng,
         )
+        bicluster = decode(candidate, **self.dimensions)
         score = score_bicluster(
             self.data,
-            decode(candidate, **self.dimensions),
-            **{key: self.cfg[key] for key in ("m1", "m2", "variance_epsilon")},
+            bicluster,
+            m1=self.cfg["m1"],
+            m2=self.cfg["m2"],
+            variance_epsilon=self.cfg["variance_epsilon"],
         )
         self.evaluations += 1
-        if score.valid and (self.best_score is None or score.cost < self.best_score.cost):
-            self.best_mask, self.best_score = candidate.copy(), score
+        self.offer_best(candidate, score)
         return candidate, score
+
+    def offer_best(self, mask: Mask, score: ObjectiveScore) -> bool:
+        """Copy a strict improvement from an already scored candidate."""
+        if score.valid and (self.best_score is None or score.cost < self.best_score.cost):
+            self.best_mask, self.best_score = mask.copy(), score
+            return True
+        return False
 
     def initialize(self, masks: Iterable[Mask] | None = None) -> Population:
         # Draw, repair, and score each row before drawing the next (seeded parity).

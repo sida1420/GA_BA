@@ -1,6 +1,6 @@
 # IGA, IBA, and Hybrid Improvement Project Plan
 
-> Use Superpowers `executing-plans` for the implementation stages. Record each completed task, decision, and verification command in `docs/optimizer_improvement_progress.md` when implementation starts.
+> Use Superpowers `executing-plans` for the implementation stages. Record each completed task, decision, and verification command in `docs/archive/optimizer_improvement_progress.md` when implementation starts.
 
 **Goal** Build closer-to-paper IGA and IBA reference variants, then develop an IGA–IBA hybrid that earns its evaluation budget against the strongest available standalone searches.
 
@@ -8,7 +8,7 @@
 
 **Tech stack** Python 3.11+, NumPy, TOML, pytest, Ruff, and the existing offline report and plotting modules.
 
-**Specification** The [fidelity audit](algorithm_fidelity_audit.md) defines the source gaps. The [implementation overview](implementation_overview.md) records the mathematical and data conventions. The [matched-work diagnosis](../results/hybrid_combination_diagnosis/diagnosis.md) supplies the starting evidence. This plan defines how to test, accept, or retain divergences.
+**Specification** The [fidelity audit](../algorithm_fidelity_audit.md) defines the source gaps. The [implementation overview](implementation_overview.md) records the mathematical and data conventions. The [matched-work diagnosis](../../results/hybrid_combination_diagnosis/diagnosis.md) supplies the starting evidence. This plan defines how to test, accept, or retain divergences.
 
 ## Global constraints
 
@@ -73,7 +73,7 @@ it retains. Keep a paper reference runnable throughout.
 | `configs/iga_wu_ref.toml`, `configs/iba_wu_ref.toml`, `configs/hybrid_wu_ref.toml` | Source-oriented references with all interpretation choices spelled out explicitly. Their algorithm IDs use the existing CLI. |
 | `scripts/benchmark_optimizer_variants.py`, `configs/optimizer_study.toml` | Run the declared paired cases, preserve each resolved candidate and trial, freeze selection, and emit reports using the existing plotting/report stack. Reuse `scripts/tuning.py` where it preserves fair selection. |
 | `tests/test_iga.py`, `tests/test_iba.py`, `tests/test_hybrid.py`, `tests/test_config.py`, `tests/test_results.py` | Extend focused operator, budget, settings, and artifact tests. Keep forensic probes out of production code. |
-| `docs/optimizer_improvement_progress.md`, `results/optimizer_study/` | Log evidence and promotion decisions. Store effective settings, manifest, CSVs, original and candidate runs, plots, and the Chapter 3/4 summary. |
+| `docs/archive/optimizer_improvement_progress.md`, `results/optimizer_study/` | Log evidence and promotion decisions. Store effective settings, manifest, CSVs, original and candidate runs, plots, and the Chapter 3/4 summary. |
 
 The phase contract remains `bat_step(population, bat_state, context, ...)` and `genetic_step(population, context, ...) -> GeneticStepResult`. Optional named policy values preserve legacy behavior when absent. Introduce a small sweep result only if needed to record acceptance and archive changes. Outcome is still `OptimizationResult`. A hybrid phase record adds integer phase ID, outer event, start/end evaluation count, and reason for a scheduled phase. Keep actual counts in the evaluator rather than inferring them from iteration numbers. Use explicit resolved settings and validate that the event intervals cover the budget exactly.
 
@@ -156,7 +156,7 @@ These are separate extensions to the Wu-style candidate. They are optional for t
 Completed 2026-11-16. Both budgets fail candidate promotion. The final
 comparison includes original IBA, which was absent from the development
 standalone screen. See [final results and limitations](optimizer_final_summary.md)
-and the [artifact audit](../results/optimizer_study/final_holdout/artifact_audit.json).
+and the [artifact audit](../../results/optimizer_study/final_holdout/artifact_audit.json).
 
 - [x] Freeze all finalist settings before opening final outcomes. Compare GA, BA, original and tuned IGA/IBA, original hybrid, the stronger selected IGA/IBA, source-oriented controls, and the candidate hybrid as practical. Always include the original hybrid and the strongest standalone from each family. Run 10,000 evaluations on paired cases. Add a 20,000-evaluation sensitivity only after the 10,000-evaluation analysis is frozen. Include the strongest controls at both caps.
 - [x] For every dataset report mean/median and spread, paired cost differences, wins/ties/losses, and objective components. Aggregate datasets with equal weight so a dataset with more seeds cannot dominate. Use paired dataset-level bootstrap (10,000 deterministic resamples) for synthetic uncertainty, and report all real-matrix effects if the number of independent studies is too small for a meaningful interval. Leave exact `1e-12` ties in the raw counts. Discuss meaningful effect size separately.

@@ -46,7 +46,7 @@ def run(job):
     phase = None
     parents = None
     initial_population = set()
-    cross, mutate, step = iga.two_point_crossover, hybrid.permutation_mutation, hybrid.genetic_step
+    cross, mutate, step = iga.two_point_crossover, iga.permutation_mutation, hybrid.genetic_step
     bat = hybrid.bat_step
 
     class TraceContext(DiagnosticContext):
@@ -147,7 +147,7 @@ def run(job):
         stack.enter_context(patch.object(hybrid, "SearchContext", TraceContext))
         stack.enter_context(patch.object(hybrid, "bat_step", trace_bat))
         stack.enter_context(patch.object(hybrid, "genetic_step", trace_step))
-        stack.enter_context(patch.object(hybrid, "permutation_mutation", trace_mutation))
+        stack.enter_context(patch.object(iga, "permutation_mutation", trace_mutation))
         stack.enter_context(patch.object(iga, "two_point_crossover", trace_cross))
         result = hybrid.HybridIGAIBA(settings).optimize(data, seed=seed)
     diag = result.metadata["phase_diagnostics"]

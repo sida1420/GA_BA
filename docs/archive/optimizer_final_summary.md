@@ -1,6 +1,6 @@
 # Optimizer study for Chapters 3 and 4
 
-For the evaluated biclustering problem, we assess the paper's choice to run a full IGA generation after every IBA sweep as a poor allocation of the evaluation budget and unlikely to outperform pure IBA consistently. In the GSE4987 reconstruction with dimension-scaled mutation, its mean cost is 1.233 versus 0.936 for its bat-only counterpart at 10,000 evaluations across four paired seeds. This assessment concerns the reconstructed schedule and tested protocol. The authors' exact implementation remains unverified. [Schedule ablation results](../results/optimizer_study/gse4987_cause/wu_iga_pairs.csv)
+For the evaluated biclustering problem, we assess the paper's choice to run a full IGA generation after every IBA sweep as a poor allocation of the evaluation budget and unlikely to outperform pure IBA consistently. In the GSE4987 reconstruction with dimension-scaled mutation, its mean cost is 1.233 versus 0.936 for its bat-only counterpart at 10,000 evaluations across four paired seeds. This assessment concerns the reconstructed schedule and tested protocol. The authors' exact implementation remains unverified. [Schedule ablation results](../../results/optimizer_study/gse4987_cause/wu_iga_pairs.csv)
 
 ## Implemented method and source decisions
 
@@ -33,7 +33,7 @@ settings and executable reference code were unavailable for this comparison.
 The independent public matrices and project objective support a controlled
 comparison of the implemented mechanisms.
 [Wu et al.](https://www.nature.com/articles/s41598-025-18326-x)
-[Detailed fidelity audit](algorithm_fidelity_audit.md)
+[Detailed fidelity audit](../algorithm_fidelity_audit.md)
 
 ## Scope of the other related methods
 
@@ -58,7 +58,7 @@ seeds, and two independent yeast studies. The biological matrices contain
 256 genes across 25 cell-cycle conditions and six heat-shock conditions.
 Their sample choices, filtering, processed fingerprints and raw-source hashes
 were frozen before the final evaluation.
-[Data provenance](../data/README.md)
+[Data provenance](../../data/README.md)
 
 The primary budget is 10,000 evaluations per method and case. It includes
 GA, BA, original and tuned IGA/IBA, Wu-oriented IGA/IBA/hybrid references, the
@@ -167,7 +167,7 @@ Core i7-8850H, Windows 10.0.26200, and one BLAS thread per process. Final
 serial samples ran after the four-worker benchmark pool and tests finished.
 It complements the full-run search times collected in that pool. The timing
 sample supports claims at its stated dimensions and smaller budget.
-[Timing environment](../results/optimizer_study/final_holdout/timing_environment.json)
+[Timing environment](../../results/optimizer_study/final_holdout/timing_environment.json)
 
 The primary comparison contains 448 trials, including 64 phase controls.
 The sensitivity contains 176 trials, including 32 phase controls. Together
@@ -181,16 +181,16 @@ PNG/SVG pairs, and all 24 embedded report images. Both reports rebuilt with
 all optimizer entry points blocked. The full suite passed 370 tests; the final
 focused report checks passed 11 tests. Ruff, formatting, compilation and the
 diff whitespace check passed.
-[Artifact audit](../results/optimizer_study/final_holdout/artifact_audit.json)
+[Artifact audit](../../results/optimizer_study/final_holdout/artifact_audit.json)
 
 FMI, ARI, silhouette and DBI require a reference or a valid partition protocol
 that a single bicluster does not supply. The synthetic recovery measure is
 cell-Jaccard against the planted bicluster. Real-data stability is mean
 cell-Jaccard between outputs from different seeds. The subsequent fresh
 validation supplies the gene IDs and eligible backgrounds for the separate
-KEGG analysis. [Chapter 4.5 results](kegg_enrichment_results.md)
+KEGG analysis. [Chapter 4.5 results](../kegg_enrichment_results.md)
 
-[Primary holdout report](../results/optimizer_study/final_holdout/primary/report.html)
-[Primary numerical evidence](../results/optimizer_study/final_holdout/primary/analysis.json)
-[Larger-budget sensitivity](../results/optimizer_study/final_holdout/sensitivity/report.html)
-[Serial timing sample](../results/optimizer_study/final_holdout/serial_timing.csv)
+[Primary holdout report](../../results/optimizer_study/final_holdout/primary/report.html)
+[Primary numerical evidence](../../results/optimizer_study/final_holdout/primary/analysis.json)
+[Larger-budget sensitivity](../../results/optimizer_study/final_holdout/sensitivity/report.html)
+[Serial timing sample](../../results/optimizer_study/final_holdout/serial_timing.csv)

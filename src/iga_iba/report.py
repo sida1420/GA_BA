@@ -6,17 +6,18 @@ from html import escape
 from pathlib import Path
 
 from .plots import plot_comparison, plot_convergence, plot_heatmap
-from .results import load_experiment
+from .results import load_experiment, read_json
 
 
 def render_report(experiment_dir: Path) -> Path:
     """Regenerate all figures and an offline report using saved artifacts only."""
     directory = Path(experiment_dir).resolve()
     data, results, manifest = load_experiment(directory)
-    config = json.loads((directory / "effective_config.json").read_text(encoding="utf-8"))
+    results.sort(key=lambda r: (r.metadata["algorithm"], r.metadata["seed"]))
+    config = read_json(directory / "effective_config.json")
     options = manifest["visualization"]
     paths = []
-    for result in sorted(results, key=lambda r: (r.metadata["algorithm"], r.metadata["seed"])):
+    for result in results:
         paths.extend(plot_heatmap(data, result, directory / "figures", **options))
     paths.extend(plot_convergence(results, directory / "figures", **options))
     paths.extend(plot_comparison(results, directory / "figures", **options))
@@ -32,8 +33,8 @@ def render_report(experiment_dir: Path) -> Path:
             f'<figure><img alt="{caption}" src="data:image/png;base64,{encoded}">'
             f"<figcaption>{caption}</figcaption></figure>"
         )
-    rows, metric_rows, failure_rows, identifier_sections = [], [], [], []
-    for result in sorted(results, key=lambda r: (r.metadata["algorithm"], r.metadata["seed"])):
+    rows, metric_rows, failure_rows, identifier_sections, cooperation_rows = [], [], [], [], []
+    for result in results:
         meta, bic = result.metadata, result.biclusters[0]
         values = (
             meta["algorithm"].upper(),
@@ -70,9 +71,23 @@ def render_report(experiment_dir: Path) -> Path:
             metric_rows.append(
                 "<tr>" + "".join(f"<td>{escape(str(v))}</td>" for v in values) + "</tr>"
             )
+        if meta.get("variant") == "cooperative_iga_iba_v1":
+            events = meta["exchanges"]
+            counts = (
+                meta["run_id"],
+                meta["stop_reason"],
+                str(meta["completed_rounds"]),
+                str(sum(e["direction"] == "iga_to_iba" and e["archive_accepted"] for e in events)),
+                str(
+                    sum(e["direction"] == "iba_to_iga" and e["population_accepted"] for e in events)
+                ),
+            )
+            cooperation_rows.append(
+                "<tr>" + "".join(f"<td>{escape(v)}</td>" for v in counts) + "</tr>"
+            )
     for entry in manifest["runs"]:
         if entry["status"] == "failed":
-            error = json.loads((directory / entry["path"]).read_text(encoding="utf-8"))
+            error = read_json(directory / entry["path"])
             failure_rows.append(
                 f"<li>{escape(entry['algorithm'].upper())}, seed {entry['seed']}: "
                 f"{escape(error['reason'])}</li>"
@@ -89,6 +104,15 @@ def render_report(experiment_dir: Path) -> Path:
     failures = "<h2>Failed runs</h2><ul>" + "".join(failure_rows) + "</ul>" if failure_rows else ""
     config_text = escape(json.dumps(config, indent=2, ensure_ascii=False))
     objective_text = escape(json.dumps(manifest["objective"], sort_keys=True))
+    cooperation = (
+        "<h2>Cooperation</h2><p>Both populations keep their search state. "
+        "Accepted genetic guides improve the bat archive. Bat migrants enter the genetic population.</p>"
+        "<div class='scroll'><table><thead><tr><th>Run</th><th>Stop reason</th>"
+        "<th>Completed rounds</th><th>Genetic guides accepted</th><th>Bat migrants accepted</th>"
+        "</tr></thead><tbody>" + "".join(cooperation_rows) + "</tbody></table></div>"
+        if cooperation_rows
+        else ""
+    )
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Biclustering experiment results</title><style>
@@ -111,7 +135,7 @@ code,pre{{overflow-wrap:anywhere;white-space:pre-wrap;font-size:12px}}summary{{c
 {empty}<h2>Run summary</h2><div class="scroll"><table><thead><tr>
 <th>Algorithm</th><th>Seed</th><th>Cost</th><th>Genes</th><th>Conditions</th><th>Seconds</th><th>Evaluations</th>
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
-{failures}<h2>Shared visualizations</h2><p class="caption">Convergence uses objective evaluations. Bands show the interquartile range across seeds within their common observed interval. Runtime excludes loading and plotting.</p>
+{failures}{cooperation}<h2>Shared visualizations</h2><p class="caption">Convergence uses objective evaluations. Bands show the interquartile range across seeds within their common observed interval. Runtime excludes loading and plotting.</p>
 {"".join(panels)}<h2>Selected identifiers</h2><p class="caption">Complete gene and condition IDs are embedded below. Bracketed heatmap numbers refer to zero-based dataset indices.</p>
 {"".join(identifier_sections)}<h2>Metric eligibility</h2><div class="scroll"><table><thead><tr>
 <th>Run</th><th>Metric</th><th>Value</th><th>Status / explanation</th></tr></thead><tbody>{"".join(metric_rows)}</tbody></table></div>

@@ -77,6 +77,6 @@ report rebuilt with optimizer calls blocked. The artifact audit verified all
 and both eligible gene backgrounds. The final charts omit IGA markers and
 the report links the gene backgrounds directly.
 
-[Shared validation report](../results/optimizer_study/scaled_iba_validation/report.html)
-[Artifact audit](../results/optimizer_study/scaled_iba_validation/artifact_audit.json)
+[Shared validation report](../../results/optimizer_study/scaled_iba_validation/report.html)
+[Artifact audit](../../results/optimizer_study/scaled_iba_validation/artifact_audit.json)
 [Diauxic-shift series](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE28) · [Osmotic-stress series](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE13097)

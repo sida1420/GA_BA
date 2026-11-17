@@ -50,6 +50,15 @@ def test_invalid_scores_are_explicit_and_finite(values, bic):
     )
 
 
+@pytest.mark.parametrize(
+    "bic",
+    [Bicluster((0, 0), (0, 1)), Bicluster((0, 1), (0, 4)), Bicluster((0, 1), (0, True))],
+)
+def test_invalid_indices_return_an_invalid_score(expression_data, bic):
+    score = objectives.score_bicluster(expression_data, bic, m1=1, m2=10)
+    assert not score.valid and score.cost is None and score.reason == "invalid_indices"
+
+
 @pytest.mark.parametrize("m1,m2", [(0, 1), (-1, 2), (np.nan, 1), (1, np.inf)])
 def test_invalid_weights_rejected(expression_data, m1, m2):
     with pytest.raises(ValueError):

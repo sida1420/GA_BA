@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from iga_iba.algorithms import hybrid, iba
+from iga_iba.algorithms import ba, hybrid, iba
 from iga_iba.config import load_config, resolved_settings, validate_iba_settings
 from iga_iba.data import make_synthetic
 from iga_iba.hybrid_schedule import plan_hybrid_schedule
@@ -14,18 +14,18 @@ CONFIG = Path(__file__).resolve().parents[1] / "configs/hybrid_original_iba_pari
 
 
 @pytest.mark.parametrize("algorithm", ["iba", "hybrid"])
-def test_explicit_bounded_horizon_reaches_the_real_bat_callback(monkeypatch, algorithm):
+def test_explicit_bounded_horizon_reaches_the_bat_sweep(monkeypatch, algorithm):
     config = load_config(CONFIG)
     config["search"]["max_evaluations"] = 137
     config["iba"]["inertia_horizon"] = 199
     observed = []
-    formula = iba.inertia_weight
+    formula = ba.inertia_weight
 
     def record(sweep, total, **kwargs):
         observed.append((sweep, total))
         return formula(sweep, total, **kwargs)
 
-    monkeypatch.setattr(iba, "inertia_weight", record)
+    monkeypatch.setattr(ba, "inertia_weight", record)
     data, _ = make_synthetic(seed=73)
     optimizer = iba.IBA if algorithm == "iba" else hybrid.HybridIGAIBA
     result = optimizer(resolved_settings(config, data.values.shape, algorithm=algorithm)).optimize(

@@ -73,7 +73,7 @@ Require these keys whenever an `[iba]` section is supplied. Validate it even whe
 | `src/iga_iba/config.py`, `configs/ba_iba_comparison.toml` | Validate and resolve IBA options, provide a matched comparison |
 | `src/iga_iba/experiments.py`, `src/iga_iba/algorithms/__init__.py` | Register IBA and document the working optimizer |
 | `tests/test_ba.py`, `tests/test_iba.py`, `tests/test_config.py`, `tests/test_experiments.py`, `tests/test_cli.py` | Compatibility, operator, budget, config, and report checks |
-| `README.md`, `docs/architecture.md`, `docs/iba_implementation_progress.md` | Usage, architecture, and execution evidence |
+| `README.md`, `docs/architecture.md`, `docs/archive/iba_implementation_progress.md` | Usage, architecture, and execution evidence |
 
 ## Implementation tasks
 

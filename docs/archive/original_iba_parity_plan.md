@@ -85,8 +85,8 @@ Ruff, formatting (58 files), compilation and diff whitespace checks passed.
 The independent review found no issues; its previously pending CDC15 and
 full-suite checks are now confirmed by the execution evidence.
 
-[Combined shared report](../results/optimizer_study/original_iba_parity/report.html)
-[Numerical parity audit](../results/optimizer_study/original_iba_parity/parity_audit.json)
+[Combined shared report](../../results/optimizer_study/original_iba_parity/report.html)
+[Numerical parity audit](../../results/optimizer_study/original_iba_parity/parity_audit.json)
 
 Rebuild the saved proof and all reports without repeating optimization:
 

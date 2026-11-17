@@ -1,7 +1,7 @@
 # Algorithm fidelity audit
 
 This audit records the implementation before the optimizer improvement project.
-The [final method summary](optimizer_final_summary.md) records the subsequent
+The [final method summary](archive/optimizer_final_summary.md) records the subsequent
 reference variants, declared deviations, and reserved-case comparison.
 
 The repository implements five runnable optimizers. GA and binary BA are project

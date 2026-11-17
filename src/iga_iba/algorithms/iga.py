@@ -1,7 +1,7 @@
-"""Genetic search with fitness-dependent operator rates."""
+"""Shared genetic search and IGA's fitness-dependent operators."""
 
 from collections.abc import Callable, Mapping, Sequence
-from functools import partial
+from dataclasses import dataclass
 from statistics import fmean
 
 import numpy as np
@@ -11,16 +11,42 @@ from iga_iba.data import validate_expression
 from iga_iba.encoding import repair
 from iga_iba.types import ExpressionData, OptimizationResult
 
-from .base import Optimizer
-from .ga import (
-    ChildMutation,
+from .base import (
     Mask,
-    Mating,
-    _run_genetic_search,
-    bit_flip_mutation,
-    one_point_crossover,
-    tournament_select,
+    Optimizer,
+    Population,
+    SearchContext,
+    StagnationTracker,
+    logistic_masks,
+    seeded_rng,
 )
+
+Mating = Callable[[], tuple[tuple[Mask, Mask], tuple[float, float]]]
+
+
+def tournament_select(costs: Sequence[float | None], rng: np.random.Generator, *, size: int) -> int:
+    if isinstance(size, bool) or not isinstance(size, int) or not 2 <= size <= len(costs):
+        raise ValueError("Tournament size must be between two and population size")
+    competitors = rng.choice(len(costs), size=size, replace=False)
+    return int(min(competitors, key=lambda i: (np.inf if costs[i] is None else costs[i], i)))
+
+
+def one_point_crossover(
+    a: Mask, b: Mask, rng: np.random.Generator, *, probability: float
+) -> tuple[Mask, Mask]:
+    probability = validate_probability(probability)
+    if a.ndim != 1 or a.shape != b.shape or len(a) < 2 or a.dtype != bool or b.dtype != bool:
+        raise ValueError("Crossover requires equally sized Boolean vectors")
+    left, right = a.copy(), b.copy()
+    if rng.random() < probability:
+        cut = rng.integers(1, len(a))
+        left[cut:], right[cut:] = b[cut:], a[cut:]
+    return left, right
+
+
+def bit_flip_mutation(mask: Mask, rng: np.random.Generator, *, probability: float) -> Mask:
+    probability = validate_probability(probability)
+    return mask ^ (rng.random(mask.shape) < probability)
 
 
 def population_utilities(
@@ -32,17 +58,18 @@ def population_utilities(
     valid = [cost for cost in costs if cost is not None]
     if not valid:
         return (None,) * len(costs), None
-    best, worst = min(valid), max(valid)
+    best = min(valid)
     if mapping == "inverse_cost":
         # Eq. (6), C=0, divided by f_max. Scale cancels in Eqs. (10)–(11).
         utilities = tuple((1 + best) / (1 + cost) if cost is not None else None for cost in costs)
-        return utilities, fmean(u for u in utilities if u is not None)
-    if mapping != "linear":
+    elif mapping == "linear":
+        worst = max(valid)
+        if worst == best:
+            return tuple(1.0 if cost is not None else None for cost in costs), 1.0
+        spread = worst - best
+        utilities = tuple((worst - cost) / spread if cost is not None else None for cost in costs)
+    else:
         raise ValueError("Unsupported fitness mapping")
-    if worst == best:
-        return tuple(1.0 if cost is not None else None for cost in costs), 1.0
-    spread = worst - best
-    utilities = tuple((worst - cost) / spread if cost is not None else None for cost in costs)
     return utilities, fmean(utility for utility in utilities if utility is not None)
 
 
@@ -101,14 +128,15 @@ def _prepare_mating(
     costs: Sequence[float | None],
     rng: np.random.Generator,
     *,
-    fitness_mapping: str = "linear",
     archive: tuple[Mask, float] | None = None,
     observe_mating: Callable[[str], None] | None = None,
 ) -> Mating:
-    adaptive_crossover = cfg["adaptive_crossover"]
-    adaptive_mutation = cfg["adaptive_mutation"]
-    roulette = cfg["selection"] == "roulette"
-    crossover = two_point_crossover if cfg["crossover"] == "two_point" else one_point_crossover
+    adaptive_crossover = cfg.get("adaptive_crossover", False)
+    adaptive_mutation = cfg.get("adaptive_mutation", False)
+    roulette = cfg.get("selection", "tournament") == "roulette"
+    fitness_mapping = cfg.get("fitness_mapping", "linear")
+    roulette_offset = 1.0 if fitness_mapping == "linear" else 0.0
+    crossover = two_point_crossover if cfg.get("crossover") == "two_point" else one_point_crossover
     cross_base, mutation_base = cfg["crossover_probability"], cfg["mutation_probability"]
     fitness_costs = costs if archive is None else [*costs, archive[1]]
     utilities, mean = (
@@ -116,8 +144,9 @@ def _prepare_mating(
         if adaptive_crossover or adaptive_mutation or roulette or archive is not None
         else ((), None)
     )
-    cross_floor = cfg["crossover_floor_ratio"] * cross_base
-    cross_at_mean = cfg["crossover_at_mean_ratio"] * cross_base
+    if adaptive_crossover:
+        cross_floor = cfg["crossover_floor_ratio"] * cross_base
+        cross_at_mean = cfg["crossover_at_mean_ratio"] * cross_base
     # A parent's mutation rate depends only on this generation's saved scores.
     if adaptive_mutation:
         mutation_floor = cfg["mutation_floor_ratio"] * mutation_base
@@ -141,7 +170,7 @@ def _prepare_mating(
             population,
             utilities,
             rng,
-            offset=1.0 if fitness_mapping == "linear" else 0.0,
+            offset=roulette_offset,
             mutation_rates=mutation_rates,
             mutation_base=mutation_base,
             crossover=crossover,
@@ -150,11 +179,7 @@ def _prepare_mating(
 
     def select_parent() -> int:
         if roulette:
-            return (
-                roulette_select(utilities, rng)
-                if fitness_mapping == "linear"
-                else roulette_select(utilities, rng, offset=0.0)
-            )
+            return roulette_select(utilities, rng, offset=roulette_offset)
         return tournament_select(costs, rng, size=cfg["tournament_size"])
 
     def mate() -> tuple[tuple[Mask, Mask], tuple[float, float]]:
@@ -250,22 +275,6 @@ def support_edit(
     return child
 
 
-def mixed_mutation(
-    mask: Mask,
-    rng: np.random.Generator,
-    probability: float,
-    *,
-    mutate: ChildMutation | None,
-    edit_probability: float,
-    dimensions: Mapping[str, int],
-) -> Mask:
-    if rng.random() < edit_probability:
-        return support_edit(mask, rng, **dimensions)
-    if mutate is None:
-        return bit_flip_mutation(mask, rng, probability=probability)
-    return mutate(mask, rng, probability)
-
-
 def permutation_mutation(
     mask: Mask, rng: np.random.Generator, probability: float, *, kind: str = "swap_insertion"
 ) -> Mask:
@@ -287,11 +296,99 @@ def permutation_mutation(
     return child
 
 
-def genetic_operators(cfg, *, fitness_mapping, mutation_kind, permute=permutation_mutation):
-    return (
-        partial(_prepare_mating, cfg, fitness_mapping=fitness_mapping),
-        None if mutation_kind == "bit_flip" else partial(permute, kind=mutation_kind),
+@dataclass
+class GeneticStepResult:
+    population: Population
+    source_indices: tuple[int | None, ...]
+
+
+def genetic_step(
+    population: Population,
+    context: SearchContext,
+    *,
+    cfg: Mapping[str, object],
+    archive: tuple[Mask, float] | None = None,
+    observe_mating: Callable[[str], None] | None = None,
+) -> GeneticStepResult:
+    """Score only admitted children and retain the old slots of copied survivors."""
+    masks, scores, rng = population.masks, population.scores, context.rng
+    size = len(masks)
+    costs = [score.cost for score in scores]
+    order = sorted(range(size), key=lambda i: (np.inf if costs[i] is None else costs[i], i))
+    elites = order[: cfg["elite_count"]]
+    offspring = [masks[i].copy() for i in elites]
+    new_scores = [scores[i] for i in elites]
+    sources: list[int | None] = list(elites)
+    mate = _prepare_mating(cfg, masks, costs, rng, archive=archive, observe_mating=observe_mating)
+    admitted = min(size - len(elites), context.remaining)
+    mutation = cfg.get("mutation", "bit_flip")
+    edit_probability = cfg.get("support_edit_probability", 0.0)
+    for pair_start in range(0, admitted, 2):
+        children, rates = mate()
+        slots_left = admitted - pair_start
+        for child, rate in zip(children[:slots_left], rates[:slots_left], strict=True):
+            if edit_probability > 0 and rng.random() < edit_probability:
+                child = support_edit(
+                    child,
+                    rng,
+                    **context.dimensions,
+                    min_rows=cfg["min_rows"],
+                    min_columns=cfg["min_columns"],
+                )
+            elif mutation == "bit_flip":
+                child = bit_flip_mutation(child, rng, probability=rate)
+            else:
+                child = permutation_mutation(child, rng, rate, kind=mutation)
+            child, score = context.evaluate(child)
+            offspring.append(child)
+            new_scores.append(score)
+            sources.append(None)
+    for index in order[: size - len(offspring)]:
+        offspring.append(masks[index].copy())
+        new_scores.append(scores[index])
+        sources.append(index)
+    return GeneticStepResult(Population(offspring, new_scores), tuple(sources))
+
+
+def _run_genetic_search(
+    data: ExpressionData,
+    *,
+    seed: int,
+    cfg: Mapping[str, object],
+    algorithm: str,
+    variant: str | None = None,
+) -> OptimizationResult:
+    """Run the counted genetic search through its configured stopping rules."""
+    context = SearchContext(data, cfg, seeded_rng(seed))
+    masks = (
+        logistic_masks(cfg["population_size"], sum(data.values.shape), context.rng)
+        if cfg.get("initialization") == "logistic"
+        else None
     )
+    population = context.initialize(masks)
+    context.checkpoint(population)
+    tracker = (
+        StagnationTracker(cfg["stagnation_patience"]) if "stagnation_patience" in cfg else None
+    )
+    if tracker is not None:
+        tracker.update(None if context.best_score is None else context.best_score.cost)
+    generation_size = len(population.masks) - cfg["elite_count"]
+    for _ in range(cfg["max_generations"]):
+        if not context.remaining:
+            break
+        before = context.evaluations
+        population = genetic_step(population, context, cfg=cfg).population
+        context.checkpoint(population)
+        if (
+            tracker is not None
+            and context.evaluations - before == generation_size
+            and context.remaining
+            and tracker.update(None if context.best_score is None else context.best_score.cost)
+        ):
+            return context.result(
+                seed=seed, algorithm=algorithm, variant=variant, stop_reason="stagnation"
+            )
+    return context.result(seed=seed, algorithm=algorithm, variant=variant)
 
 
 class IGA(Optimizer):
@@ -300,17 +397,10 @@ class IGA(Optimizer):
     def optimize(self, data: ExpressionData, *, seed: int) -> OptimizationResult:
         validate_expression(data)
         cfg = validate_iga_settings(self.config, data.values.shape)
-        prepare, mutation = genetic_operators(
-            cfg,
-            fitness_mapping=cfg.get("fitness_mapping", "linear"),
-            mutation_kind=cfg.get("mutation", "bit_flip"),
-        )
         return _run_genetic_search(
             data,
             seed=seed,
             cfg=cfg,
             algorithm="iga",
             variant="adaptive_ga_v1",
-            prepare_mating=prepare,
-            mutate_child=mutation,
         )
